@@ -137,11 +137,9 @@ has one format for hand-written project files. (hxci.toml stays TOML.)
 - Keys may repeat; order is kept (steps are repeated `run =` lines).
 - Sections are named: `[stage linux]`, `[person dana]`, `[project hxui]`.
 - `#` at the start of a line or after whitespace begins a comment.
-
-**Open:** hxide also treats `;` after whitespace as a comment, which cuts
-shell commands short (`make clean ; make test`). Proposed: `;` never
-starts a comment in hxcc files, and hxide's `strip_comment` changes to
-match so the family keeps one rule (§17).
+- `;` never starts a comment, so a shell command's `make clean ; make test`
+  stays whole. **Decided:** hxide made the same change (commit `4dfbedd`),
+  so the family keeps one rule.
 
 The parser comes from hxide's `src/proj.c`, which already reads and sets
 one key while keeping spacing and comments, which is what the command
@@ -631,7 +629,6 @@ running the self-tests.
 
 ## 18. Open questions
 
-- The `;` comment rule, in hxcc only or in hxide too (§5.1).
 - The name.
 - Whether hxui's own `tests/check.h` tests reach `summary.json`, or need
   moving onto hxtests before hxcc relies on hxci's results for hxui.
