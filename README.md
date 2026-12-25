@@ -36,13 +36,24 @@ build on the office wall, with their photo, until someone fixes it.
 
 ## Status
 
-Design only; nothing is built yet. `docs/design.md` is the plan.
+The command panel runs, against a simulated root: a made-up tree of relays
+and agents, commits arriving, jobs passing and failing. The daemon itself
+isn't started. `docs/design.md` is the plan.
+
+```
+make            # build/panel on X11 (needs ../hxui), after its self-test
+make test       # the self-test, offscreen
+make win        # build/panel.exe (MinGW-w64)
+```
 
 ## Parts (planned)
 
 - `src/`: the `hxcc` daemon, C99 with a small Windows/POSIX layer. No UI.
-- Clients: a CLI, and the command panel and shame board on
-  [hxui](https://github.com/MicrogarbageLabs/hxui).
+  So far: `client.h`, what a client sees and sends, and `sim.c`, a
+  simulated root behind it.
+- `panel/`: the command panel, on
+  [hxui](https://github.com/MicrogarbageLabs/hxui). Built.
+- Clients still to come: a CLI, and the shame board (hxui, full screen).
 - `docs/design.md`: how it will work, and what is still open.
 
 ## Licence

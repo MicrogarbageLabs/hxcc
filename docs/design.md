@@ -1,7 +1,8 @@
 # hxcc: design
 
-Status: draft, 2026-12-21. Nothing built yet. "hxcc" (hx command center) is
-a working name.
+Status: draft, 2026-12-21. Built so far (2026-12-24): the command panel
+(§13) against a simulated root; the daemon is not started. "hxcc" (hx
+command center) is a working name.
 
 hxcc is a CI server for the hx projects and anything else that tests with
 [hxci](https://github.com/MicrogarbageLabs/hxci). hxci's own design leaves
@@ -564,6 +565,18 @@ for an offline lab) could replace curl later without touching the rest.
 - **Command panel** (hxui): the tree, queues, running jobs with live logs
   and hxci progress, history and reports; editing stations; cancel, drain,
   enroll.
+
+  **Built, against a simulated root** (`panel/panel.c`, `src/sim.c`): the
+  tree with each node's state and slots (approve an enrollment, drain,
+  resume, remove); schedules (switch off, run now, add, delete); jobs
+  (queued in run order, running with hxci's progress, finished with the
+  suspect); the selected job's log. It talks to the root only through
+  `src/client.h`: a view (the tree, schedules and jobs, as the root would
+  send them) and commands. `hxcc_sim_open` fills the view in-process;
+  the protocol of §9 will fill the same view, and the panel won't change.
+  `make test` runs its self-test offscreen: a replayed script that
+  clicks through every command and checks the result. Not yet: history
+  beyond the jobs held, reports, editing station files.
 - **CLI** (`hxcc status`, `hxcc run <project>`, `hxcc log <job>`,
   `hxcc enroll`, `hxcc join`): the same over a terminal.
 - **Shame board** (hxui, full screen): the current wall of shame with
