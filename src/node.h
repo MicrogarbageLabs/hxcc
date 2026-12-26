@@ -17,7 +17,7 @@
  *   work/<project>/temp     hxci's --temp
  *   work/.hxci/<rev>/       hxci, built once per revision
  *   jobs/<id>/              job.log, hxci's summary-N.json, junit-N.xml, events-N.jsonl
- *   history.jsonl           one line per finished job (SQLite comes later)
+ *   history.jsonl           one line per finished job (hxql, from its 1.0)
  *   heads                   the branches last seen, so a restart misses nothing
  */
 #ifndef HXCC_NODE_H

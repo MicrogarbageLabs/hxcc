@@ -116,7 +116,7 @@ hxcc/
       outbox/           unsent results (§9.6)
       work/<project>/   checkouts, and hxci's --temp
       artifacts/        content-addressed store (§9.7)
-      state.db          SQLite: history (root and relays)
+      state.db          hxql: history (root and relays)
       log/
     win02-b/ ...
 ```
@@ -525,9 +525,12 @@ releases and waits until later.
 
 ### 11.4 Storage
 
-**Proposed:** SQLite on the root and relays for history (public domain,
-one C file: fits CC0 and the no-downloads rule). Artifacts and reports
-are files.
+**Decided** (2026-12-25): history goes in
+[hxql](https://github.com/MicrogarbageLabs/hxql) on the root and relays,
+once hxql reaches 1.0, so everything hxcc builds from stays CC0. SQLite
+was the first plan: public domain, but with no fallback licence where a
+dedication is not valid, as CC0 has. Until then, `history.jsonl`, read
+and written only in `node.c`. Artifacts and reports are files.
 
 ---
 
@@ -600,7 +603,7 @@ for an offline lab) could replace curl later without touching the rest.
 | What | Why | Licence |
 |---|---|---|
 | Monocypher (vendored) | node links | CC0 / BSD-2 |
-| SQLite (vendored) | history | public domain |
+| hxql (sibling checkout, from 1.0) | history | CC0 |
 | hxui | clients only, not the daemon | the family's |
 | curl, git, svn, hg, p4, fossil (run, not linked) | mail, webhooks, version control | their own |
 
@@ -632,7 +635,7 @@ running the self-tests.
 ## 17. Milestones
 
 1. **One node, headless.** Station and `.hxcc` parsing, git and svn,
-   triggers and the queue, the hxci step, SQLite history, email.
+   triggers and the queue, the hxci step, history in hxql, email.
 2. **The tree.** Protocol, Noise, enrollment, labels, relays, leases and
    the outbox, artifacts.
 3. **Clients.** CLI, then the hxui command panel, then the shame board.
@@ -652,9 +655,9 @@ once per revision from `with`, the steps, the hxci step with `--temp`,
 revision or `--no-cache --strict`); suspects named when a commit run fails
 after a pass (the commits since, unnarrowed). History is `history.jsonl`
 for now; each job keeps `jobs/<id>/` (its log, hxci's summary, JUnit and
-events). Not yet: svn, SQLite, email, `after` and `at` triggers, `keep`
-and `take` between nodes, `shell = cmd`, the manual trigger while serving
-(it waits for the CLI, §13).
+events). Not yet: svn, hxql (waiting for its 1.0), email, `after` and
+`at` triggers, `keep` and `take` between nodes, `shell = cmd`, the
+manual trigger while serving (it waits for the CLI, §13).
 
 ---
 

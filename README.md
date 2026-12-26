@@ -41,8 +41,9 @@ build on the office wall, with their photo, until someone fixes it.
 commits, nightly times and `hxcc run` into runs, and runs each stage on its
 own slots. The steps go through `sh`; the hxci step uses the hxci built from
 the `with = hxci` checkout. Results go to `history.jsonl`, and each job's
-log and hxci's summary go to `jobs/<id>/`. Not yet: svn, SQLite, email, the
-tree of nodes, and the protocol the command panel will use.
+log and hxci's summary go to `jobs/<id>/`. Not yet: svn, history in hxql
+(at its 1.0), email, the tree of nodes, and the protocol the command
+panel will use.
 
 ```ini
 # hxcc.station, next to the hxcc executable
