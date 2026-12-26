@@ -3,7 +3,7 @@
  *  daemon exists.
  *
  *  It keeps the view a real root would send: the tree of design §3
- *  (a relay for a Windows farm with two instances on one machine, a Mac,
+ *  (a relay for a Windows farm with two nodes on one machine, a Mac,
  *  a device lab with an offline board, a Linux agent waiting to be
  *  enrolled), schedules from §6.2, and jobs scheduled as §8 says:
  *  labels, free slots, affinity, manual > commit > upstream > nightly.

@@ -1,0 +1,134 @@
+hxuml 1
+# The node hierarchy: machines, nodes, node files. Render with
+#   hxuml --export build/diagrams/nodes.png docs/nodes.hxuml
+
+sheet "Tree"
+title "hxcc nodes: who dials whom"
+diagram deployment
+
+node Panel component "Command panel" stereo "client"
+node Board component "Shame board" stereo "client"
+
+node Hq node "hq-server" stereo "machine"
+node Root component "root" stereo "node: root" in Hq
+
+node Farm node "winfarm" stereo "machine"
+node WinRelay component "winfarm" stereo "node: relay" in Farm
+
+node Mac node "mac01" stereo "machine"
+node MacAgent component "mac01" stereo "node: agent" in Mac
+
+node Win01 node "win01" stereo "machine"
+node Win01a component "win01" stereo "node: agent" in Win01
+
+node Win02 node "win02" stereo "machine"
+node Win02a component "win02-a" stereo "node: agent" in Win02
+| labels = windows msvc
+node Win02b component "win02-b" stereo "node: agent" in Win02
+| labels = windows msys2
+
+node Roles note
+| root: no parent; people, history, policy
+| relay: a parent and children; schedules its subtree
+| agent: a parent, no children; runs jobs
+| Each child dials its parent, so agents need no open ports.
+
+edge Panel -> Root "connects"
+edge Board -> Root "connects"
+edge Root -> WinRelay "parent of"
+edge Root -> MacAgent "parent of"
+edge WinRelay -> Win01a "parent of"
+edge WinRelay -> Win02a "parent of"
+edge WinRelay -> Win02b "parent of"
+
+sheet "Files"
+title "One machine's folder: the node files and how they layer"
+diagram component
+layout right
+
+node Folder package "hxcc/ (beside the executable)"
+node Exe artifact "hxcc" in Folder
+node Shared artifact "hxcc.node" stereo "shared" in Folder
+| [node]
+| slots = 2
+|--
+| [project kernel]
+| [project hxci]
+| [project tools]
+
+node NodesDir package "nodes/" in Folder
+node FileA artifact "win02-a/hxcc.node" in NodesDir
+| [node]
+| name = win02-a
+| labels = windows msvc
+|--
+| [project hxci]
+| branch = dev
+node FileB artifact "win02-b/hxcc.node" in NodesDir
+| [node]
+| name = win02-b
+| labels = windows msys2
+
+node NodeA component "node win02-a" stereo "running"
+| slots 2, labels windows msvc
+|--
+| kernel, tools (shared)
+| hxci on dev (its own)
+node NodeB component "node win02-b" stereo "running"
+| slots 2, labels windows msys2
+|--
+| kernel, hxci, tools (shared)
+
+node Rule note
+| A node reads hxcc.node, then its own file over it.
+| Its [node] keys win; its [project x] replaces the
+| shared [project x] whole, for that node only.
+| No nodes/ folder: hxcc.node alone is the one node.
+
+edge Shared -> NodeA "read first"
+edge FileA -> NodeA "read over it"
+edge Shared -> NodeB "read first"
+edge FileB -> NodeB "read over it"
+
+sheet "Model"
+title "The terms and how they relate"
+diagram class
+
+node Client class
+| command panel, CLI, shame board
+
+node Machine class
+| hardware: one hxcc folder
+
+node Node class
+| name
+| labels
+| slots
+| parent: Node [0..1]
+|--
+| role(): Role
+
+node Role enum
+| ROOT: no parent
+| RELAY: parent and children
+| AGENT: parent, no children
+
+node NodeFile class "Node file"
+| hxcc.node (shared)
+| nodes/<name>/hxcc.node (its own)
+
+node Project class
+| repo
+| branch
+| pipeline
+
+node Pipeline class "Pipeline (.hxcc)"
+| triggers
+| stages
+
+edge Client -> Node "connects to"
+edge Machine *-- Node "runs" tail "1" head "1..*"
+edge Node ..> Role
+edge Node -> NodeFile "reads, shared then its own" tail "*" head "1..2"
+edge NodeFile *-- Project "[project]" tail "1" head "*"
+edge Project -> Pipeline "in the repo, or beside the node file"

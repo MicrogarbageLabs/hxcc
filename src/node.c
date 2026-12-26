@@ -34,7 +34,7 @@ typedef struct npend
 
 typedef struct nproject
 {
-    const st_project *cfg;
+    const nc_project *cfg;
     char *mirror;
     char *work;
     char *branch;        /* the default branch, once known */
@@ -94,7 +94,7 @@ typedef struct nkv
 
 struct node
 {
-    station st;
+    nodeconf st;
     int verbose;
     char *tmp;           /* a scratch file for programs' output */
     char *jobs_dir;
@@ -425,7 +425,7 @@ static void node_record_(node *pnode, const njob *pjob)
     }
 }
 
-/* Job folders beyond the station's keep =, oldest first, go. */
+/* Job folders beyond the node's keep =, oldest first, go. */
 static int node_trim_fn_(const char *name, int is_dir, void *puser)
 {
     hx_vec *pids = (hx_vec *)puser;
@@ -473,7 +473,7 @@ static void node_trim_jobs_(const node *pnode)
 
 /* -- open and close ------------------------------------------------------ */
 
-node *node_open(station *pst, int verbose, char *err, size_t errsize)
+node *node_open(nodeconf *pst, int verbose, char *err, size_t errsize)
 {
     node *pnode = (node *)hx_calloc(1, sizeof *pnode);
     nproject *pp;
@@ -604,13 +604,13 @@ void node_close(node *pnode)
     free(pnode->jobs_dir);
     free(pnode->history);
     free(pnode->heads_path);
-    station_free(&pnode->st);
+    nodeconf_free(&pnode->st);
     free(pnode);
 }
 
 /* -- pipelines, polling and queueing ------------------------------------- */
 
-/* A project's pipeline at a revision, checked against the station. */
+/* A project's pipeline at a revision, checked against the node. */
 static int node_pipeline_(node *pnode, const nproject *pp, const char *rev,
                           pipeline *ppl, char *err, size_t errsize)
 {
@@ -648,7 +648,7 @@ static int node_pipeline_(node *pnode, const nproject *pp, const char *rev,
             strcmp(pname, pp->cfg->name) == 0)
         {
             snprintf(err, errsize, "%s: %s = %s: not another [project] of "
-                                   "this station",
+                                   "this node",
                      pwhere, i < ppl->with.count ? "with" : "upstream",
                      pname);
             pipeline_free(ppl);
@@ -716,7 +716,7 @@ int node_poll(node *pnode, const char *project, int triggers, char *err,
 
     if (index < 0)
     {
-        snprintf(err, errsize, "no project %s in the station", project);
+        snprintf(err, errsize, "no project %s on this node", project);
         return -1;
     }
     pp = &pnode->projects[index];
@@ -930,7 +930,7 @@ int node_queue(node *pnode, const char *project, const char *branch,
 
     if (index < 0)
     {
-        snprintf(err, errsize, "no project %s in the station", project);
+        snprintf(err, errsize, "no project %s on this node", project);
         return -1;
     }
     /* Asked for by hand: what the repository has now, not the last poll. */
@@ -1067,7 +1067,7 @@ static char *node_src_dir_(const nproject *pp, const char *name)
     return pdir;
 }
 
-/* The hxci an hxci step runs: built from `with`, the station's, or PATH's. */
+/* The hxci an hxci step runs: built from `with`, the node's, or PATH's. */
 static char *node_hxci_path_(const node *pnode, const njob *pjob)
 {
     char *ppath = hx_path_join(pjob->dir, "hxci.path");
@@ -1519,7 +1519,7 @@ static void node_schedule_(node *pnode)
                          hx_printf("after %s, which did not pass", pblocker));
             continue;
         }
-        if (!station_has_labels(&pnode->st,
+        if (!nodeconf_has_labels(&pnode->st,
                                 &pjob->run->pl.stages[pjob->stage].on))
         {
             memset(&labels, 0, sizeof labels);
@@ -1752,7 +1752,7 @@ void node_stop(node *pnode)
     }
 }
 
-const station *node_station(const node *pnode)
+const nodeconf *node_conf(const node *pnode)
 {
     return &pnode->st;
 }
@@ -1831,7 +1831,7 @@ int node_describe(node *pnode, const char *project)
             for (k = 0; k < pstage->on.count; k++)
                 printf(" %s", (const char *)pstage->on.items[k]);
         }
-        if (!station_has_labels(&pnode->st, &pstage->on))
+        if (!nodeconf_has_labels(&pnode->st, &pstage->on))
             printf(" (no agent here has those labels)");
         printf("\n");
     }

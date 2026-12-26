@@ -1,5 +1,5 @@
-/* station.c - hxcc.station and .hxcc; see station.h. */
-#include "station.h"
+/* nodeconf.c - hxcc.node and .hxcc; see nodeconf.h. */
+#include "nodeconf.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,26 +30,26 @@ int conf_duration(const char *text)
     return *p ? -1 : (int)value;
 }
 
-/* -- station ------------------------------------------------------------- */
+/* -- node files -------------------------------------------------------- */
 
-/* The instance's value if it has one, else the shared file's. */
-static const char *station_key_(const conf *pinst, const conf *pshared,
+/* The node's value if it has one, else the shared file's. */
+static const char *nodeconf_key_(const conf *pinst, const conf *pshared,
                                 const char *key)
 {
     const char *pvalue = NULL;
 
     if (pinst)
-        pvalue = conf_get(conf_find(pinst, "station", NULL), key);
+        pvalue = conf_get(conf_find(pinst, "node", NULL), key);
     if (!pvalue && pshared)
-        pvalue = conf_get(conf_find(pshared, "station", NULL), key);
+        pvalue = conf_get(conf_find(pshared, "node", NULL), key);
     return pvalue;
 }
 
-static int station_add_project_(station *pst, const conf_sec *psec,
+static int nodeconf_add_project_(nodeconf *pst, const conf_sec *psec,
                                 const char *confdir, char *err,
                                 size_t errsize)
 {
-    st_project proj;
+    nc_project proj;
     const char *prepo = conf_get(psec, "repo");
     const char *pbranch = conf_get(psec, "branch");
     const char *ppipe = conf_get(psec, "pipeline");
@@ -107,13 +107,13 @@ static int station_add_project_(station *pst, const conf_sec *psec,
             return 0;
         }
     }
-    pst->projects = (st_project *)hx_realloc(
+    pst->projects = (nc_project *)hx_realloc(
         pst->projects, (size_t)(pst->nprojects + 1) * sizeof *pst->projects);
     pst->projects[pst->nprojects++] = proj;
     return 0;
 }
 
-static int station_projects_(station *pst, const conf *pconf,
+static int nodeconf_projects_(nodeconf *pst, const conf *pconf,
                              const char *confdir, char *err, size_t errsize)
 {
     int i;
@@ -121,17 +121,17 @@ static int station_projects_(station *pst, const conf *pconf,
     for (i = 0; i < pconf->nsecs; i++)
     {
         if (strcmp(pconf->secs[i].kind, "project") == 0 &&
-            station_add_project_(pst, &pconf->secs[i], confdir, err,
+            nodeconf_add_project_(pst, &pconf->secs[i], confdir, err,
                                  errsize) != 0)
             return -1;
     }
     return 0;
 }
 
-int station_load(const char *dir, const char *instance, station *pst,
+int nodeconf_load(const char *dir, const char *nodename, nodeconf *pst,
                  char *err, size_t errsize)
 {
-    char *pshared_path = hx_path_join(dir, "hxcc.station");
+    char *pshared_path = hx_path_join(dir, "hxcc.node");
     char *pinst_dir = NULL;
     char *pinst_path = NULL;
     char *pshared_text = NULL;
@@ -139,17 +139,17 @@ int station_load(const char *dir, const char *instance, station *pst,
     int rc = -1;
 
     memset(pst, 0, sizeof *pst);
-    if (instance)
+    if (nodename)
     {
-        pinst_dir = hx_path_join(dir, "instances");
-        pinst_path = hx_path_join(pinst_dir, instance);
+        pinst_dir = hx_path_join(dir, "nodes");
+        pinst_path = hx_path_join(pinst_dir, nodename);
         free(pinst_dir);
         pinst_dir = pinst_path;
-        pinst_path = hx_path_join(pinst_dir, "hxcc.station");
+        pinst_path = hx_path_join(pinst_dir, "hxcc.node");
         free(pinst_dir);
         if (!plat_is_file(pinst_path))
         {
-            snprintf(err, errsize, "no instance %s: %s is missing", instance,
+            snprintf(err, errsize, "no node %s: %s is missing", nodename,
                      pinst_path);
             goto done;
         }
@@ -171,10 +171,10 @@ int station_load(const char *dir, const char *instance, station *pst,
     }
     else if (!pinst_text)
     {
-        snprintf(err, errsize, "no station: %s is missing", pshared_path);
+        snprintf(err, errsize, "no node file: %s is missing", pshared_path);
         goto done;
     }
-    rc = station_load_text(dir, instance, pshared_text, pinst_text, pst, err,
+    rc = nodeconf_load_text(dir, nodename, pshared_text, pinst_text, pst, err,
                            errsize);
 done:
     free(pshared_text);
@@ -184,15 +184,15 @@ done:
     return rc;
 }
 
-int station_load_text(const char *dir, const char *instance,
+int nodeconf_load_text(const char *dir, const char *nodename,
                       const char *shared_text, const char *inst_text,
-                      station *pst, char *err, size_t errsize)
+                      nodeconf *pst, char *err, size_t errsize)
 {
     conf shared;
     conf inst;
     int have_shared = 0;
     int have_inst = 0;
-    char *pshared_path = hx_path_join(dir, "hxcc.station");
+    char *pshared_path = hx_path_join(dir, "hxcc.node");
     char *pinst_dir = NULL;
     char *pinst_path = NULL;
     const char *pvalue;
@@ -202,12 +202,12 @@ int station_load_text(const char *dir, const char *instance,
     memset(pst, 0, sizeof *pst);
     memset(&shared, 0, sizeof shared);
     memset(&inst, 0, sizeof inst);
-    if (instance)
+    if (nodename)
     {
-        pinst_dir = hx_path_join(dir, "instances");
-        pst->dir = hx_path_join(pinst_dir, instance);
+        pinst_dir = hx_path_join(dir, "nodes");
+        pst->dir = hx_path_join(pinst_dir, nodename);
         free(pinst_dir);
-        pinst_path = hx_path_join(pst->dir, "hxcc.station");
+        pinst_path = hx_path_join(pst->dir, "hxcc.node");
     }
     else
         pst->dir = hx_strdup(dir);
@@ -218,7 +218,7 @@ int station_load_text(const char *dir, const char *instance,
             goto done;
         have_shared = 1;
     }
-    if (instance && inst_text)
+    if (nodename && inst_text)
     {
         if (conf_parse(inst_text, pinst_path, &inst, err, errsize) != 0)
             goto done;
@@ -226,53 +226,53 @@ int station_load_text(const char *dir, const char *instance,
     }
     if (!have_shared && !have_inst)
     {
-        snprintf(err, errsize, "no station: %s is missing", pshared_path);
+        snprintf(err, errsize, "no node file: %s is missing", pshared_path);
         goto done;
     }
 
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "name");
-    pst->name = hx_strdup(pvalue ? pvalue : instance ? instance : "root");
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pst->name = hx_strdup(pvalue ? pvalue : nodename ? nodename : "root");
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "slots");
     pst->slots = pvalue ? atoi(pvalue) : 1;
     if (pst->slots < 1 || pst->slots > 256)
     {
-        snprintf(err, errsize, "[station] slots = %s: 1 to 256", pvalue);
+        snprintf(err, errsize, "[node] slots = %s: 1 to 256", pvalue);
         goto done;
     }
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "labels");
     conf_words(pvalue, &pst->labels);
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "shell");
     pst->shell = hx_strdup(pvalue && *pvalue ? pvalue : "sh");
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "hxci");
     pst->hxci = pvalue && *pvalue ? hx_path_abs(dir, pvalue) : NULL;
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "poll");
     pst->poll_s = pvalue ? conf_duration(pvalue) : 60;
     if (pst->poll_s < 1)
     {
-        snprintf(err, errsize, "[station] poll = %s: a duration (60s, 5m)",
+        snprintf(err, errsize, "[node] poll = %s: a duration (60s, 5m)",
                  pvalue);
         goto done;
     }
-    pvalue = station_key_(have_inst ? &inst : NULL,
+    pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "keep");
     pst->keep = pvalue ? atoi(pvalue) : 200;
     if (pst->keep < 1)
         pst->keep = 1;
 
     if (have_shared &&
-        station_projects_(pst, &shared, dir, sub, sizeof sub) != 0)
+        nodeconf_projects_(pst, &shared, dir, sub, sizeof sub) != 0)
     {
         snprintf(err, errsize, "%s: %s", pshared_path, sub);
         goto done;
     }
     if (have_inst &&
-        station_projects_(pst, &inst, pst->dir, sub, sizeof sub) != 0)
+        nodeconf_projects_(pst, &inst, pst->dir, sub, sizeof sub) != 0)
     {
         snprintf(err, errsize, "%s: %s", pinst_path, sub);
         goto done;
@@ -286,11 +286,11 @@ done:
     free(pshared_path);
     free(pinst_path);
     if (rc != 0)
-        station_free(pst);
+        nodeconf_free(pst);
     return rc;
 }
 
-void station_free(station *pst)
+void nodeconf_free(nodeconf *pst)
 {
     int i;
 
@@ -311,7 +311,7 @@ void station_free(station *pst)
     memset(pst, 0, sizeof *pst);
 }
 
-const st_project *station_project(const station *pst, const char *name)
+const nc_project *nodeconf_project(const nodeconf *pst, const char *name)
 {
     int i;
 
@@ -323,7 +323,7 @@ const st_project *station_project(const station *pst, const char *name)
     return NULL;
 }
 
-int station_has_labels(const station *pst, const hx_vec *pwanted)
+int nodeconf_has_labels(const nodeconf *pst, const hx_vec *pwanted)
 {
     int i;
     int k;

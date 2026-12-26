@@ -46,8 +46,8 @@ log and hxci's summary go to `jobs/<id>/`. Not yet: svn, history in hxql
 panel will use.
 
 ```ini
-# hxcc.station, next to the hxcc executable
-[station]
+# hxcc.node, next to the hxcc executable
+[node]
 name   = desk
 slots  = 2
 labels = linux x86_64
@@ -62,7 +62,7 @@ repo = git https://github.com/MicrogarbageLabs/hxci.git
 
 ```
 ./build.sh                 # build/posix/hxcc and its self-tests (needs ../hxci)
-hxcc check                 # read the station and each project's pipeline
+hxcc check                 # read the node files and each project's pipeline
 hxcc run hxuml             # run a pipeline now: exit 0 passed, 1 failed, 2 error
 hxcc                       # serve: poll, queue and run until Ctrl+C
 hxcc history               # the last jobs
@@ -70,24 +70,24 @@ hxcc history               # the last jobs
 
 **The command panel** has two pages. Root runs against a simulated root:
 a made-up tree of relays and agents, commits arriving, jobs passing and
-failing. Station edits a real station folder on this machine: the
-projects of `hxcc.station` and of each instance (add, rename, remove, a
-shared project overridden for one instance), keeping the files' comments,
+failing. Nodes edits the node files in an hxcc folder on this machine: the
+projects of `hxcc.node` and of each node (add, rename, remove, a
+shared project overridden for one node), keeping the files' comments,
 checked as hxcc reads them before Save writes them.
 
 ```
 make                         # build/panel on X11 (needs ../hxui), after its self-test
 make test                    # the self-test, offscreen
 make win                     # build/panel.exe (MinGW-w64)
-build/panel --station DIR    # the Station page edits DIR (else HXCC_DIR)
+build/panel --dir DIR        # the Nodes page edits DIR (else HXCC_DIR)
 ```
 
 ## Parts
 
 - `src/`: the `hxcc` daemon, C99 with a small Windows/POSIX layer from
-  hxci. No UI. `station.c` (hxcc.station and `.hxcc`), `vcs.c` (git
+  hxci. No UI. `nodeconf.c` (hxcc.node and `.hxcc`), `vcs.c` (git
   mirrors), `node.c` (the queue and the jobs), `main.c`; `conf.c` reads
-  the hx syntax and edits it in place, `stedit.c` edits a station's
+  the hx syntax and edits it in place, `nfedit.c` edits the node files'
   projects for the panel. Also `client.h`,
   what a client sees and sends, and `sim.c`, a simulated root behind it.
 - `panel/`: the command panel, on

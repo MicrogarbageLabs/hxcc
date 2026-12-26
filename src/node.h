@@ -11,7 +11,7 @@
  * sibling when a step needs it, then the stage's steps. Nothing blocks
  * except fetching from a remote, so one thread drives everything.
  *
- * Files, in the instance's folder (design §4):
+ * Files, in the node's folder (design §4):
  *   repos/<project>.git     mirrors
  *   work/<project>/src/...  checkouts: the project and its siblings, side by side
  *   work/<project>/temp     hxci's --temp
@@ -25,7 +25,7 @@
 
 #include <stddef.h>
 
-#include "station.h"
+#include "nodeconf.h"
 
 /* Triggers, in priority order (design §8). */
 enum { TRIG_MANUAL, TRIG_COMMIT, TRIG_UPSTREAM, TRIG_NIGHTLY };
@@ -46,10 +46,10 @@ const char *node_state_name(int state);
 
 typedef struct node node;
 
-/* Takes the station (freed by node_close). verbose: print what happens. */
-node *node_open(station *pst, int verbose, char *err, size_t errsize);
+/* Takes the configuration (freed by node_close). verbose: print what happens. */
+node *node_open(nodeconf *pst, int verbose, char *err, size_t errsize);
 void node_close(node *pnode);
-const station *node_station(const node *pnode);
+const nodeconf *node_conf(const node *pnode);
 
 /* Prints a polled project: its branch, triggers and stages. 0 if its
  * pipeline reads. */

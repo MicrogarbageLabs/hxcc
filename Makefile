@@ -5,7 +5,7 @@
 #   make             the panel on X11 + GLES2 (./build/panel), after its self-test
 #   make test        the panel's self-test and a screenshot, offscreen (no display:
 #                    Mesa's surfaceless EGL), and src/ built as strict C99; the
-#                    Station page's part writes build/selftest-station/
+#                    Nodes page's part writes build/selftest-nodes/
 #   make shot        build/panel.ppm, offscreen
 #   make win         build/panel.exe for Windows (MinGW-w64; from Linux it cross-compiles,
 #                    under MSYS2 use: make win WIN_CC=gcc)
@@ -25,9 +25,9 @@ HEADLESS := $(HXUI)/src/plat_headless.c $(HXUI)/src/gfx_gles2.c
 WINP   := $(HXUI)/src/plat_win32.c $(HXUI)/src/gfx_gles2.c
 PANEL  := panel/panel.c src/sim.c
 
-# the daemon's own code, which the Station page edits stations with: strict
+# the daemon's own code, which the Nodes page edits node files with: strict
 # C99, an object a file (st_ for this machine, stw_ for Windows)
-STCORE  := src/stedit.c src/station.c src/conf.c src/util.c src/json.c src/glob.c
+STCORE  := src/nfedit.c src/nodeconf.c src/conf.c src/util.c src/json.c src/glob.c
 ST_OBJ  := $(patsubst src/%.c,$(B)/st_%.o,$(STCORE) src/plat_posix.c)
 STW_OBJ := $(patsubst src/%.c,$(B)/stw_%.o,$(STCORE) src/plat_win32.c)
 

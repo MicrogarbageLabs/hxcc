@@ -1,7 +1,7 @@
 /*
  * vcs.h - running programs, and version control through its own tool
  * (design §7). git first: each project has a mirror (git clone --mirror)
- * in the instance's repos/ folder. Polling is a fetch into the mirror; the
+ * in the node's repos/ folder. Polling is a fetch into the mirror; the
  * branches, a pipeline at any revision and the commits between two
  * revisions all come from it, and job checkouts clone from it, so the
  * remote is asked once per poll.

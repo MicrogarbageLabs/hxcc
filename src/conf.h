@@ -52,7 +52,7 @@ const conf_sec *conf_find(const conf *pconf, const char *kind,
 
 /*
  * Editing a file's text one key or section at a time, keeping its
- * spacing and comments (the command panel writes stations this way).
+ * spacing and comments (the command panel writes node files this way).
  * kind NULL: the keys before any section. Each returns new text.
  *
  * conf_text_set: key set to value. The key's first line keeps its spacing

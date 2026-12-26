@@ -4,12 +4,12 @@
  *   hxcc [serve]              watch, queue and run until Ctrl+C
  *   hxcc run PROJECT [BRANCH] run a pipeline now and wait: exit 0 passed,
  *                             1 failed, 2 could not run
- *   hxcc check                read the station and every pipeline
+ *   hxcc check                read the node files and every pipeline
  *   hxcc history [N]          the last N jobs
  *
- * The station is found next to the executable (design §4): --dir, else
+ * The node files are found next to the executable (design §4): --dir, else
  * HXCC_DIR, else the folder hxcc was started from when it has an
- * hxcc.station, else the current folder.
+ * hxcc.node, else the current folder.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,7 +18,7 @@
 #include "json.h"
 #include "node.h"
 #include "plat.h"
-#include "station.h"
+#include "nodeconf.h"
 #include "util.h"
 
 static void main_usage_(void)
@@ -31,18 +31,18 @@ static void main_usage_(void)
            "                      and run them until Ctrl+C (the default)\n"
            "  run PROJECT [BRANCH] run a project's pipeline now and wait "
            "for it\n"
-           "  check               read the station and each project's "
+           "  check               read the node files and each project's "
            "pipeline\n"
            "  history [N]         the last N jobs (default 20)\n"
            "  version, help\n"
            "\n"
            "options:\n"
-           "  --dir DIR           where hxcc.station is (default: next to "
+           "  --dir DIR           where hxcc.node is (default: next to "
            "hxcc,\n"
            "                      else the current folder; or HXCC_DIR)\n"
-           "  --instance NAME     the instance under DIR/instances to be "
+           "  --node NAME         the node under DIR/nodes to run "
            "(or\n"
-           "                      HXCC_INSTANCE; the only one if there is "
+           "                      HXCC_NODE; the only one if there is "
            "one)\n"
            "  -q, --quiet         say only what went wrong\n"
            "\n"
@@ -50,7 +50,7 @@ static void main_usage_(void)
            "interrupted\n");
 }
 
-static int main_instance_fn_(const char *name, int is_dir, void *puser)
+static int main_node_fn_(const char *name, int is_dir, void *puser)
 {
     char **pfound = (char **)puser;
 
@@ -66,12 +66,12 @@ static int main_instance_fn_(const char *name, int is_dir, void *puser)
     return 1;
 }
 
-/* The station's folder: see the top of this file. */
+/* The hxcc folder: see the top of this file. */
 static char *main_dir_(const char *given, const char *argv0)
 {
     char cwd[4096];
     char *pdir;
-    char *pstation;
+    char *ppath;
     const char *penv = getenv("HXCC_DIR");
 
     if (plat_getcwd(cwd, sizeof cwd) != 0)
@@ -83,55 +83,55 @@ static char *main_dir_(const char *given, const char *argv0)
     if (strchr(argv0, '/') || strchr(argv0, '\\'))
     {
         pdir = hx_path_parent(argv0);
-        pstation = hx_path_join(pdir, "hxcc.station");
-        free(pstation);
-        pstation = hx_path_join(pdir, "instances");
-        if (plat_is_dir(pstation))
+        ppath = hx_path_join(pdir, "hxcc.node");
+        free(ppath);
+        ppath = hx_path_join(pdir, "nodes");
+        if (plat_is_dir(ppath))
         {
-            free(pstation);
-            pstation = hx_path_join(pdir, "hxcc.station");
+            free(ppath);
+            ppath = hx_path_join(pdir, "hxcc.node");
         }
-        if (plat_is_file(pstation) || plat_is_dir(pstation))
+        if (plat_is_file(ppath) || plat_is_dir(ppath))
         {
-            free(pstation);
-            pstation = hx_path_abs(cwd, pdir);
+            free(ppath);
+            ppath = hx_path_abs(cwd, pdir);
             free(pdir);
-            return pstation;
+            return ppath;
         }
-        free(pstation);
+        free(ppath);
         free(pdir);
     }
     return hx_strdup(cwd);
 }
 
-static int main_load_(const char *dir, const char *instance, station *pst)
+static int main_load_(const char *dir, const char *nodename, nodeconf *pst)
 {
     char err[1024];
-    char *pinstances;
+    char *pnodes;
     char *pfound = NULL;
     int rc;
 
-    if (!instance)
-        instance = getenv("HXCC_INSTANCE");
-    if (instance && !*instance)
-        instance = NULL;
-    if (!instance)
+    if (!nodename)
+        nodename = getenv("HXCC_NODE");
+    if (nodename && !*nodename)
+        nodename = NULL;
+    if (!nodename)
     {
-        pinstances = hx_path_join(dir, "instances");
-        if (plat_is_dir(pinstances))
-            plat_list_dir(pinstances, main_instance_fn_, &pfound);
-        free(pinstances);
+        pnodes = hx_path_join(dir, "nodes");
+        if (plat_is_dir(pnodes))
+            plat_list_dir(pnodes, main_node_fn_, &pfound);
+        free(pnodes);
         if (pfound && !*pfound)
         {
-            fprintf(stderr, "hxcc: error: %s/instances has several "
-                            "instances: name one with --instance\n",
+            fprintf(stderr, "hxcc: error: %s/nodes has several "
+                            "nodes: name one with --node\n",
                     dir);
             free(pfound);
             return -1;
         }
-        instance = pfound;
+        nodename = pfound;
     }
-    rc = station_load(dir, instance, pst, err, sizeof err);
+    rc = nodeconf_load(dir, nodename, pst, err, sizeof err);
     free(pfound);
     if (rc != 0)
     {
@@ -141,7 +141,7 @@ static int main_load_(const char *dir, const char *instance, station *pst)
     return 0;
 }
 
-/* One hxcc per instance: two would share checkouts and the history. */
+/* One hxcc per node: two would share checkouts and the history. */
 static int main_lock_(const char *dir, char **plock)
 {
     char *ppath = hx_path_join(dir, "hxcc.pid");
@@ -173,12 +173,12 @@ static void main_unlock_(char *plock)
 
 static int main_check_(node *pnode)
 {
-    const station *pst = node_station(pnode);
+    const nodeconf *pst = node_conf(pnode);
     char err[1024];
     int bad = 0;
     int i;
 
-    printf("station %s: %d slot%s, labels:", pst->name, pst->slots,
+    printf("node %s: %d slot%s, labels:", pst->name, pst->slots,
            pst->slots == 1 ? "" : "s");
     for (i = 0; i < pst->labels.count; i++)
         printf(" %s", (const char *)pst->labels.items[i]);
@@ -196,7 +196,7 @@ static int main_check_(node *pnode)
     return bad ? 2 : 0;
 }
 
-static int main_history_(const station *pst, int count)
+static int main_history_(const nodeconf *pst, int count)
 {
     char *ppath = hx_path_join(pst->dir, "history.jsonl");
     char *text = hx_read_file(ppath, NULL);
@@ -242,14 +242,14 @@ static int main_history_(const station *pst, int count)
 int main(int argc, char **argv)
 {
     const char *pdir_arg = NULL;
-    const char *pinstance = NULL;
+    const char *pnodename = NULL;
     const char *pcommand = "serve";
     const char *parg1 = NULL;
     const char *parg2 = NULL;
     char err[1024];
     char *pdir;
     char *plock = NULL;
-    station st;
+    nodeconf st;
     node *pnode;
     int verbose = 1;
     int nargs = 0;
@@ -263,8 +263,8 @@ int main(int argc, char **argv)
     {
         if (strcmp(argv[i], "--dir") == 0 && i + 1 < argc)
             pdir_arg = argv[++i];
-        else if (strcmp(argv[i], "--instance") == 0 && i + 1 < argc)
-            pinstance = argv[++i];
+        else if (strcmp(argv[i], "--node") == 0 && i + 1 < argc)
+            pnodename = argv[++i];
         else if (strcmp(argv[i], "-q") == 0 ||
                  strcmp(argv[i], "--quiet") == 0)
             verbose = 0;
@@ -314,7 +314,7 @@ int main(int argc, char **argv)
     }
 
     pdir = main_dir_(pdir_arg, argv[0]);
-    if (main_load_(pdir, pinstance, &st) != 0)
+    if (main_load_(pdir, pnodename, &st) != 0)
     {
         free(pdir);
         return 2;
@@ -323,12 +323,12 @@ int main(int argc, char **argv)
     if (strcmp(pcommand, "history") == 0)
     {
         code = main_history_(&st, parg1 ? atoi(parg1) : 20);
-        station_free(&st);
+        nodeconf_free(&st);
         return code;
     }
     if (plat_mkdirs(st.dir) != 0 || main_lock_(st.dir, &plock) != 0)
     {
-        station_free(&st);
+        nodeconf_free(&st);
         return 2;
     }
     plat_catch_interrupt();
@@ -389,9 +389,9 @@ int main(int argc, char **argv)
     {
         if (verbose)
             printf("hxcc %s: %s is serving %d project%s; Ctrl+C stops\n",
-                   HXCC_VERSION, node_station(pnode)->name,
-                   node_station(pnode)->nprojects,
-                   node_station(pnode)->nprojects == 1 ? "" : "s");
+                   HXCC_VERSION, node_conf(pnode)->name,
+                   node_conf(pnode)->nprojects,
+                   node_conf(pnode)->nprojects == 1 ? "" : "s");
         while (!plat_interrupted())
         {
             node_tick(pnode, 1);

@@ -27,7 +27,7 @@ Goals:
 - **Headless first.** The daemon has no UI. The command panel, the CLI and
   the shame board are clients (§13).
 - **A tree of machines.** A root controls relays and agents below it, to
-  any depth, on separate machines or as several instances on one machine.
+  any depth, on separate machines or as several nodes on one machine.
   Rights only shrink going down the tree (§10).
 - **hxci first.** hxci is a step type hxcc understands, not a shell command
   it runs blind (§6.4): it knows the statuses, the cache, `--affected`, and
@@ -53,12 +53,13 @@ Non-goals:
 
 | Term | Meaning |
 |---|---|
-| node | One running hxcc instance. |
+| node | One running hxcc process, with its node file. |
 | root | The node with no parent. Holds the people list, history and policy. |
 | relay | A node with a parent and children. Schedules within its subtree. |
 | agent | A node with a parent and no children. Runs jobs. |
 | client | A command panel, CLI or shame board connected to a node. Runs no jobs. |
-| station | One node's own configuration: `hxcc.station` and the files beside it. |
+| node file | A node's configuration: `hxcc.node` beside the executable (shared by every node there), and `nodes/<name>/hxcc.node` (its own). |
+| machine | The computer; one hxcc folder, running one node or several. |
 | project | A repository (plus sibling checkouts) that hxcc builds and tests. |
 | pipeline | A project's stages, from its `.hxcc` file. |
 | stage | Steps that run together on one agent. |
@@ -69,7 +70,7 @@ Non-goals:
 
 ## 3. Architecture
 
-**Decided.** One executable, `hxcc`. Its role comes from its station file:
+**Decided.** One executable, `hxcc`. Its role comes from its node file:
 with no parent it is the root; with a parent and children it is a relay;
 with a parent only it is an agent.
 
@@ -79,14 +80,14 @@ with a parent only it is an agent.
    [relay: winfarm] [mac01]  [relay: device lab]
       /       \                  /          \
   [win01]  [win02-a] [win02-b]  [pi-kms]   [devkit]
-                 (two instances, one machine)
+                 (two nodes, one machine)
 ```
 
 - Children dial their parent. Only the root and relays listen, so agents
   need no open ports and work behind NAT and firewalls.
 - The daemon never links hxui. Clients connect over the same protocol as
   agents (§9.9).
-- Several instances on one machine talk over loopback, through the same
+- Several nodes on one machine talk over loopback, through the same
   protocol, with no special local path.
 
 Source layout (proposed), following hxci: `plat.h` (threads, processes,
@@ -97,20 +98,20 @@ everything else plain C99. hxci's `plat_*`, `json.c`, `sha256.c` and
 
 ---
 
-## 4. Files and instances
+## 4. Files and nodes
 
 **Decided:** configuration lives next to the executable. **Proposed:** each
-instance has its own folder.
+node has its own folder.
 
 ```
 hxcc/
   hxcc[.exe]
-  hxcc.station          shared defaults for every instance here
+  hxcc.node             shared defaults for every node here
   people                VCS identities → people (root only, §5.4)
   photos/               shame board photos (root only)
-  instances/
+  nodes/
     win02-a/
-      hxcc.station      this instance: name, parent, labels, slots
+      hxcc.node         this node: name, parent, labels, slots
       secrets           mail password, tokens (owner-only permissions)
       keys/             this node's keypair, the parent's pinned key
       outbox/           unsent results (§9.6)
@@ -121,7 +122,7 @@ hxcc/
     win02-b/ ...
 ```
 
-`hxcc --instance win02-a` picks the folder; with one instance, the name can
+`hxcc --node win02-a` picks the folder; with one node, the name can
 be left out. If the executable's folder is not writable (installed under
 Program Files or `/usr/bin`), hxcc uses the user's data folder instead and
 says so at startup.
@@ -146,7 +147,7 @@ has one format for hand-written project files. (hxci.toml stays TOML.)
 `src/conf.c` reads it, and edits it in place the way hxide's
 `proj_text_set` does: one key or one section changed, the file's spacing
 and comments kept (`conf_text_set`, `conf_text_rename`, `conf_text_drop`).
-That is how the command panel edits a station without losing its
+That is how the command panel edits a node file without losing its
 comments.
 
 ### 5.2 Who owns what
@@ -154,22 +155,22 @@ comments.
 | File | Where | Owner | Holds |
 |---|---|---|---|
 | `.hxcc` | each repo | the project | stages, steps, artifacts, triggers |
-| `hxcc.station` | next to the executable / instance | whoever runs the node | parent, listen address, labels, projects watched, mail, policy |
+| `hxcc.node` | next to the executable / node | whoever runs the node | parent, listen address, labels, projects watched, mail, policy |
 | `people` | root | whoever runs the root | identities, emails, photos, shame opt-in |
-| `secrets` | instance | whoever runs the node | passwords and tokens; never sent anywhere but where a job needs them |
+| `secrets` | node | whoever runs the node | passwords and tokens; never sent anywhere but where a job needs them |
 
 A pipeline changes with its code, so it lives in the repo. Passwords and
-photos never do. For a repo hxcc cannot commit to, the station can define
+photos never do. For a repo hxcc cannot commit to, the node file can define
 the pipeline inline.
 
 **Policy only tightens.** A repo's `.hxcc` can ask for less than its
-station allows (`shame = no`), never more: the same rule as the tree.
+node file allows (`shame = no`), never more: the same rule as the tree.
 
-### 5.3 Station
+### 5.3 Node files
 
 ```ini
-# hxcc.station (root)
-[station]
+# hxcc.node (root)
+[node]
 name   = root
 listen = 0.0.0.0:7420
 
@@ -189,8 +190,8 @@ command = curl                       # or "msmtp -t", "sendmail -t"
 ```
 
 ```ini
-# instances/win02-a/hxcc.station (agent)
-[station]
+# nodes/win02-a/hxcc.node (agent)
+[node]
 name   = win02-a
 parent = hxcc://winfarm.example.com:7420
 labels = windows x86_64 msys2 msvc
@@ -283,7 +284,7 @@ A newer batch replaces a queued one that has not started.
 
 `hxci = <args>` runs hxci with arguments hxcc adds:
 
-- `--temp <instance>/work/<project>`, so instances never share run folders,
+- `--temp <node>/work/<project>`, so nodes never share run folders,
   caches or `durations.json`.
 - `--junit` and `--json`, so hxcc gets the results without the pipeline
   asking.
@@ -456,7 +457,7 @@ capabilities allow:
 
 | Client | Capabilities | Gets |
 |---|---|---|
-| command panel | `view`, `admin` | everything; edits stations, cancels, drains |
+| command panel | `view`, `admin` | everything; edits node files, cancels, drains |
 | CLI | `view`, `run` | status, logs, manual runs |
 | shame board | `view.shame` | shame and redemption events and photos only |
 
@@ -557,7 +558,7 @@ Escalation (per project, all optional):
 | 1 day | the project's `escalate =` list is copied in |
 | fixed | redemption: who fixed it, how long it was broken |
 
-Templates are text files in the station folder, so an office can write its
+Templates are text files in the hxcc folder, so an office can write its
 own tone.
 
 Notifications go behind one interface (`notify_send`) and node links
@@ -569,7 +570,7 @@ for an offline lab) could replace curl later without touching the rest.
 ## 13. Clients
 
 - **Command panel** (hxui): the tree, queues, running jobs with live logs
-  and hxci progress, history and reports; editing stations; cancel, drain,
+  and hxci progress, history and reports; editing node files; cancel, drain,
   enroll.
 
   **Built, against a simulated root** (`panel/panel.c`, `src/sim.c`): the
@@ -583,20 +584,20 @@ for an offline lab) could replace curl later without touching the rest.
   `make test` runs its self-test offscreen: a replayed script that
   clicks through every command and checks the result.
 
-  **Built, the Station page** (`src/stedit.c`): a station folder on this
-  machine (`--station DIR`, else `HXCC_DIR`), its `hxcc.station` and each
-  `instances/<name>/hxcc.station` as tabs. A file's projects are listed
-  with, for an instance, the shared ones it gets as they are; a project's
+  **Built, the Nodes page** (`src/nfedit.c`): an hxcc folder on this
+  machine (`--dir DIR`, else `HXCC_DIR`), its `hxcc.node` and each
+  `nodes/<name>/hxcc.node` as tabs. A file's projects are listed
+  with, for a node, the shared ones it gets as they are; a project's
   name, repository, branch and pipeline are edited in place (a rename
   renames its section), a project is added or removed, and a shared one
-  is copied into an instance to override it there. Each change is checked
-  as hxcc reads the station, the shared file under each instance
-  (`station_load_text`), and the panel shows why it wouldn't read. Save
+  is copied into a node to override it there. Each change is checked
+  as hxcc reads the node files, the shared file under each node
+  (`nodeconf_load_text`), and the panel shows why it wouldn't read. Save
   writes the changed files (a temporary file renamed over each), and
   refuses while the check fails or when a file changed on disk since it
-  was read. The node reads its station when it starts, so a change
-  applies at its next start. Not yet: the `[station]` keys, `people`,
-  the stations of other nodes (through the root, once §9 is built),
+  was read. The node reads its node files when it starts, so a change
+  applies at its next start. Not yet: the `[node]` keys, `people`,
+  the node files of other nodes (through the root, once §9 is built),
   history beyond the jobs held, reports.
 - **CLI** (`hxcc status`, `hxcc run <project>`, `hxcc log <job>`,
   `hxcc enroll`, `hxcc join`): the same over a terminal.
@@ -607,7 +608,7 @@ for an offline lab) could replace curl later without touching the rest.
 
 ### 13.1 Shame rules
 
-- Off unless the station says `shame = yes`, and per person only with
+- Off unless the node file says `shame = yes`, and per person only with
   `shame = yes` in `people`.
 - Only a culprit found by §11.2 (one suspect, failed twice). Never flaky,
   blocked, machine or config failures; never several suspects.
@@ -651,7 +652,7 @@ running the self-tests.
 
 ## 17. Milestones
 
-1. **One node, headless.** Station and `.hxcc` parsing, git and svn,
+1. **One node, headless.** Node file and `.hxcc` parsing, git and svn,
    triggers and the queue, the hxci step, history in hxql, email.
 2. **The tree.** Protocol, Noise, enrollment, labels, relays, leases and
    the outbox, artifacts.
@@ -660,7 +661,7 @@ running the self-tests.
    blaming, escalation, redemption.
 5. **More.** hg, p4 and fossil; bisection; webhooks; reports and trends.
 
-**Milestone 1 so far** (2026-12-25): the station (with instances) and
+**Milestone 1 so far** (2026-12-25): the node files (with several nodes) and
 `.hxcc` parsing; git, through a mirror per project in `repos/` that polls
 fetch into and checkouts clone from; commit triggers with `quiet`,
 `upstream` and `nightly`, a newer batch replacing a queued one; the queue

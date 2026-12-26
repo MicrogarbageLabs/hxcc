@@ -68,7 +68,7 @@ jobs:
         working-directory: hxcc
         run: |
           x86_64-w64-mingw32-gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -Isrc -o build/hxcc.exe \
-            src/main.c src/node.c src/station.c src/conf.c src/vcs.c src/util.c src/json.c src/glob.c src/plat_win32.c
+            src/main.c src/node.c src/nodeconf.c src/conf.c src/vcs.c src/util.c src/json.c src/glob.c src/plat_win32.c
       - name: Panel self-test
         working-directory: hxcc
         run: make test

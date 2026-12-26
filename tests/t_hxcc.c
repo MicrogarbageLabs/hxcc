@@ -22,8 +22,8 @@
 #include "json.h"
 #include "node.h"
 #include "plat.h"
-#include "station.h"
-#include "stedit.h"
+#include "nodeconf.h"
+#include "nfedit.h"
 #include "util.h"
 #include "vcs.h"
 
@@ -194,7 +194,7 @@ HXTEST(pipeline_errors)
     }
 }
 
-/* -- station ------------------------------------------------------------- */
+/* -- node files -------------------------------------------------------- */
 
 static char *test_path_(const char *name)
 {
@@ -220,15 +220,15 @@ static void test_write_(const char *dir, const char *name, const char *text)
     free(ppath);
 }
 
-HXTEST(station_instances)
+HXTEST(nodeconf_layering)
 {
     char *pdir = test_path_(NULL);
     char err[512];
-    station st;
+    nodeconf st;
     hx_vec want = { 0 };
 
-    test_write_(pdir, "hxcc.station",
-                "[station]\n"
+    test_write_(pdir, "hxcc.node",
+                "[node]\n"
                 "name = shared\n"
                 "slots = 3\n"
                 "labels = windows msys2\n"
@@ -239,71 +239,71 @@ HXTEST(station_instances)
                 "repo = git https://example.com/b.git\n"
                 "branch = trunk\n"
                 "pipeline = file:pipes/b.hxcc\n");
-    test_write_(pdir, "instances/win02-a/hxcc.station",
-                "[station]\n"
+    test_write_(pdir, "nodes/win02-a/hxcc.node",
+                "[node]\n"
                 "name = win02-a\n"
                 "labels = windows msys2 msvc\n"
                 "[project a]   # replaces the shared one\n"
                 "repo = git https://example.com/a-fork.git\n");
 
-    HXREQUIRE_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), 0);
     HXCHECK_EQ_STR(st.name, "shared");
     HXCHECK_EQ_INT(st.slots, 3);
     HXCHECK_EQ_INT(st.poll_s, 120);
     HXCHECK_EQ_STR(st.shell, "sh");
     HXCHECK_EQ_INT(st.nprojects, 2);
     HXCHECK_EQ_STR(st.dir, pdir);
-    HXREQUIRE(station_project(&st, "b") != NULL);
-    HXCHECK_EQ_STR(station_project(&st, "b")->branch, "trunk");
-    HXCHECK_EQ_INT(station_project(&st, "b")->pipeline_file, 1);
-    HXCHECK(strstr(station_project(&st, "b")->pipeline, "pipes/b.hxcc") !=
+    HXREQUIRE(nodeconf_project(&st, "b") != NULL);
+    HXCHECK_EQ_STR(nodeconf_project(&st, "b")->branch, "trunk");
+    HXCHECK_EQ_INT(nodeconf_project(&st, "b")->pipeline_file, 1);
+    HXCHECK(strstr(nodeconf_project(&st, "b")->pipeline, "pipes/b.hxcc") !=
             NULL);
-    HXCHECK_EQ_STR(station_project(&st, "a")->pipeline, ".hxcc");
-    station_free(&st);
+    HXCHECK_EQ_STR(nodeconf_project(&st, "a")->pipeline, ".hxcc");
+    nodeconf_free(&st);
 
-    HXREQUIRE_EQ_INT(station_load(pdir, "win02-a", &st, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, "win02-a", &st, err, sizeof err), 0);
     HXCHECK_EQ_STR(st.name, "win02-a");
     HXCHECK_EQ_INT(st.slots, 3);   /* from the shared file */
     HXCHECK_EQ_INT(st.labels.count, 3);
-    HXCHECK(strstr(st.dir, "instances/win02-a") != NULL);
+    HXCHECK(strstr(st.dir, "nodes/win02-a") != NULL);
     HXREQUIRE_EQ_INT(st.nprojects, 2);
-    HXCHECK_EQ_STR(station_project(&st, "a")->url,
+    HXCHECK_EQ_STR(nodeconf_project(&st, "a")->url,
                    "https://example.com/a-fork.git");
     hx_vec_push(&want, hx_strdup("msvc"));
-    HXCHECK(station_has_labels(&st, &want));
+    HXCHECK(nodeconf_has_labels(&st, &want));
     hx_vec_push(&want, hx_strdup("linux"));
-    HXCHECK(!station_has_labels(&st, &want));
+    HXCHECK(!nodeconf_has_labels(&st, &want));
     hx_vec_free(&want);
-    station_free(&st);
+    nodeconf_free(&st);
 
-    HXCHECK_EQ_INT(station_load(pdir, "nope", &st, err, sizeof err), -1);
+    HXCHECK_EQ_INT(nodeconf_load(pdir, "nope", &st, err, sizeof err), -1);
     free(pdir);
 }
 
-HXTEST(station_errors)
+HXTEST(nodeconf_errors)
 {
     char *pdir = test_path_(NULL);
     char err[512];
-    station st;
+    nodeconf st;
 
-    HXCHECK_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), -1);
-    HXCHECK(strstr(err, "no station") != NULL);
-    test_write_(pdir, "hxcc.station", "[project a]\nrepo = https://x\n");
-    HXCHECK_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), -1);
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
+    HXCHECK(strstr(err, "no node file") != NULL);
+    test_write_(pdir, "hxcc.node", "[project a]\nrepo = https://x\n");
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
     HXCHECK(strstr(err, "repo = <vcs> <url>") != NULL);
-    test_write_(pdir, "hxcc.station", "[project a]\nrepo = svn https://x\n");
-    HXCHECK_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), -1);
+    test_write_(pdir, "hxcc.node", "[project a]\nrepo = svn https://x\n");
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
     HXCHECK(strstr(err, "svn is not supported yet") != NULL);
-    test_write_(pdir, "hxcc.station", "[station]\nslots = 0\n");
-    HXCHECK_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), -1);
+    test_write_(pdir, "hxcc.node", "[node]\nslots = 0\n");
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
     free(pdir);
 }
 
-/* -- editing text and stations (the panel's Station page) -------------- */
+/* -- editing text and node files (the panel's Nodes page) -------- */
 
 static const char edit_text_[] =
     "# the build farm\n"
-    "[station]\n"
+    "[node]\n"
     "name = root\n"
     "\n"
     "# the operating system\n"
@@ -354,7 +354,7 @@ HXTEST(conf_text_edits)
     free(t);
     /* Dropping a section takes its own comment, leaves the next one's. */
     t = conf_text_drop(edit_text_, "project", "os");
-    HXCHECK_EQ_STR(t, "# the build farm\n[station]\nname = root\n\n"
+    HXCHECK_EQ_STR(t, "# the build farm\n[node]\nname = root\n\n"
                       "# runs the tests\n[project hxci]\n"
                       "repo = git https://example.com/hxci.git\n");
     free(t);
@@ -381,79 +381,79 @@ HXTEST(conf_text_edits)
     }
 }
 
-HXTEST(stedit_projects)
+HXTEST(nfedit_projects)
 {
     char *pdir = test_path_(NULL);
     char err[512];
     char *text;
-    stedit se;
-    station st;
+    nfedit se;
+    nodeconf st;
 
-    test_write_(pdir, "hxcc.station", edit_text_);
-    test_write_(pdir, "instances/win02-a/hxcc.station",
-                "[station]\nname = win02-a\n");
-    HXREQUIRE_EQ_INT(stedit_open(&se, pdir, err, sizeof err), 0);
+    test_write_(pdir, "hxcc.node", edit_text_);
+    test_write_(pdir, "nodes/win02-a/hxcc.node",
+                "[node]\nname = win02-a\n");
+    HXREQUIRE_EQ_INT(nfedit_open(&se, pdir, err, sizeof err), 0);
     HXREQUIRE_EQ_INT(se.nfiles, 2);
-    HXCHECK_EQ_STR(se.files[1].label, "instances/win02-a");
+    HXCHECK_EQ_STR(se.files[1].label, "nodes/win02-a");
     HXREQUIRE_EQ_INT(se.nprojects, 2);
     HXCHECK_EQ_STR(se.projects[0].name, "os");
     HXCHECK_EQ_STR(se.projects[0].branch, "main");
     HXCHECK_EQ_STR(se.projects[1].pipeline, "");
     HXCHECK_EQ_STR(se.check, "");
-    HXCHECK(!stedit_dirty(&se, -1));
+    HXCHECK(!nfedit_dirty(&se, -1));
 
     /* Edits: values, a rename, a new project, one removed. */
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "os", "branch", "  release  ", err, sizeof err), 0);
-    HXCHECK_EQ_STR(se.projects[stedit_find(&se, 0, "os")].branch, "release");
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "os", "name", "kernel", err, sizeof err), 0);
-    HXCHECK(stedit_find(&se, 0, "os") < 0);
-    HXCHECK(stedit_find(&se, 0, "kernel") >= 0);
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "name", "hxci", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "os", "branch", "  release  ", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.projects[nfedit_find(&se, 0, "os")].branch, "release");
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "os", "name", "kernel", err, sizeof err), 0);
+    HXCHECK(nfedit_find(&se, 0, "os") < 0);
+    HXCHECK(nfedit_find(&se, 0, "kernel") >= 0);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "kernel", "name", "hxci", err, sizeof err), -1);
     HXCHECK(strstr(err, "already has a project hxci") != NULL);
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "name", "two words", err, sizeof err), -1);
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "branch", "a # b", err, sizeof err), -1);
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "slots", "2", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "kernel", "name", "two words", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "kernel", "branch", "a # b", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "kernel", "slots", "2", err, sizeof err), -1);
 
-    /* A new project in the instance: incomplete until its address is in. */
-    HXCHECK_EQ_INT(stedit_add(&se, 1, "tools", "", err, sizeof err), 0);
+    /* A new project in the node: incomplete until its address is in. */
+    HXCHECK_EQ_INT(nfedit_add(&se, 1, "tools", "", err, sizeof err), 0);
     HXCHECK(strstr(se.check, "repo = <vcs> <url>") != NULL);
-    HXCHECK_EQ_INT(stedit_save(&se, err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_save(&se, err, sizeof err), -1);
     HXCHECK(strstr(err, "not saved") != NULL);
-    HXCHECK_EQ_INT(stedit_set(&se, 1, "tools", "repo", "svn https://x/tools", err, sizeof err), 0);
+    HXCHECK_EQ_INT(nfedit_set(&se, 1, "tools", "repo", "svn https://x/tools", err, sizeof err), 0);
     HXCHECK(strstr(se.check, "svn is not supported yet") != NULL);
-    HXCHECK_EQ_INT(stedit_set(&se, 1, "tools", "repo", "git https://x/tools.git", err, sizeof err), 0);
+    HXCHECK_EQ_INT(nfedit_set(&se, 1, "tools", "repo", "git https://x/tools.git", err, sizeof err), 0);
     HXCHECK_EQ_STR(se.check, "");
-    HXCHECK_EQ_INT(stedit_remove(&se, 0, "hxci", err, sizeof err), 0);
-    HXCHECK_EQ_INT(stedit_remove(&se, 0, "hxci", err, sizeof err), -1);
-    HXCHECK(stedit_dirty(&se, 0) && stedit_dirty(&se, 1));
+    HXCHECK_EQ_INT(nfedit_remove(&se, 0, "hxci", err, sizeof err), 0);
+    HXCHECK_EQ_INT(nfedit_remove(&se, 0, "hxci", err, sizeof err), -1);
+    HXCHECK(nfedit_dirty(&se, 0) && nfedit_dirty(&se, 1));
 
     /* Saved: the files read as the node reads them, comments kept. */
-    HXREQUIRE_EQ_INT(stedit_save(&se, err, sizeof err), 0);
-    HXCHECK(!stedit_dirty(&se, -1));
+    HXREQUIRE_EQ_INT(nfedit_save(&se, err, sizeof err), 0);
+    HXCHECK(!nfedit_dirty(&se, -1));
     text = hx_read_file(se.files[0].path, NULL);
     HXREQUIRE(text != NULL);
-    HXCHECK_EQ_STR(text, "# the build farm\n[station]\nname = root\n\n"
+    HXCHECK_EQ_STR(text, "# the build farm\n[node]\nname = root\n\n"
                          "# the operating system\n[project kernel]\n"
                          "repo   = git https://example.com/os.git   # the main one\n"
                          "branch = release\n");
     free(text);
-    HXREQUIRE_EQ_INT(station_load(pdir, "win02-a", &st, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, "win02-a", &st, err, sizeof err), 0);
     HXCHECK_EQ_INT(st.nprojects, 2);
-    HXCHECK(station_project(&st, "tools") != NULL);
-    HXCHECK(station_project(&st, "kernel") != NULL);
-    station_free(&st);
+    HXCHECK(nodeconf_project(&st, "tools") != NULL);
+    HXCHECK(nodeconf_project(&st, "kernel") != NULL);
+    nodeconf_free(&st);
 
     /* A file changed by someone else is not written over. */
-    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "branch", "main", err, sizeof err), 0);
-    test_write_(pdir, "hxcc.station", "# hand edited\n[project x]\nrepo = git y\n");
-    HXCHECK_EQ_INT(stedit_save(&se, err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set(&se, 0, "kernel", "branch", "main", err, sizeof err), 0);
+    test_write_(pdir, "hxcc.node", "# hand edited\n[project x]\nrepo = git y\n");
+    HXCHECK_EQ_INT(nfedit_save(&se, err, sizeof err), -1);
     HXCHECK(strstr(err, "changed on disk") != NULL);
-    HXREQUIRE_EQ_INT(stedit_reload(&se, err, sizeof err), 0);
-    HXCHECK(stedit_find(&se, 0, "x") >= 0);
-    HXCHECK(!stedit_dirty(&se, -1));
-    stedit_close(&se);
+    HXREQUIRE_EQ_INT(nfedit_reload(&se, err, sizeof err), 0);
+    HXCHECK(nfedit_find(&se, 0, "x") >= 0);
+    HXCHECK(!nfedit_dirty(&se, -1));
+    nfedit_close(&se);
 
-    HXCHECK_EQ_INT(stedit_open(&se, "/no/such/folder", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_open(&se, "/no/such/folder", err, sizeof err), -1);
     free(pdir);
 }
 
@@ -515,13 +515,13 @@ static const char fake_hxci_[] =
     "{\"id\":\"'\"$says\"'\",\"status\":\"fail\"}]}'\n"
     "exit 1\n";
 
-/* The repositories (app with lib beside it), and a station over them. */
+/* The repositories (app with lib beside it), and node files over them. */
 static char *test_setup_(int slots)
 {
     char *proot = test_path_(NULL);
     char *premote = hx_path_join(proot, "remote");
     char *pnode = hx_path_join(proot, "node");
-    char *pstation;
+    char *pnodefile;
     char *phxci = hx_path_join(proot, "fake-hxci");
 
     test_write_(premote, "lib/lib.c", "int lib(void) { return 42; }\n");
@@ -550,7 +550,7 @@ static char *test_setup_(int slots)
                      0);
     test_write_(proot, "fake-hxci", fake_hxci_);
     HXREQUIRE_EQ_INT(test_sh_(proot, "chmod +x fake-hxci"), 0);
-    pstation = hx_printf("[station]\n"
+    pnodefile = hx_printf("[node]\n"
                          "name = t\n"
                          "slots = %d\n"
                          "labels = linux\n"
@@ -560,8 +560,8 @@ static char *test_setup_(int slots)
                          "[project lib]\n"
                          "repo = git %s/lib\n",
                          slots, phxci, premote, premote);
-    test_write_(pnode, "hxcc.station", pstation);
-    free(pstation);
+    test_write_(pnode, "hxcc.node", pnodefile);
+    free(pnodefile);
     free(phxci);
     free(premote);
     free(proot);
@@ -570,11 +570,11 @@ static char *test_setup_(int slots)
 
 static node *test_open_(const char *dir)
 {
-    station st;
+    nodeconf st;
     node *pnode;
     char err[512];
 
-    HXREQUIRE_EQ_INT(station_load(dir, NULL, &st, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(nodeconf_load(dir, NULL, &st, err, sizeof err), 0);
     pnode = node_open(&st, 0, err, sizeof err);
     if (!pnode)
         hxtests_note("%s", err);

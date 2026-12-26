@@ -1,9 +1,9 @@
 /*
- * station.h - a node's configuration (hxcc.station, design §5.3) and a
+ * nodeconf.h - a node's configuration (hxcc.node, design §5.3) and a
  * project's pipeline (.hxcc, design §6).
  *
- *     # hxcc.station
- *     [station]
+ *     # hxcc.node
+ *     [node]
  *     name   = linux01
  *     slots  = 2                     jobs at once (default 1)
  *     labels = linux x86_64 asan
@@ -16,12 +16,12 @@
  *     repo     = git https://github.com/MicrogarbageLabs/hxui.git
  *     branch   = main                default: the repository's own HEAD
  *     pipeline = .hxcc               in the repo (default), or
- *                                    file:pipelines/hxui.hxcc beside the station
+ *                                    file:pipelines/hxui.hxcc beside the node file
  *
  * A pipeline:
  *
  *     name = hxui
- *     with = hxci                    sibling checkouts: projects of this station
+ *     with = hxci                    sibling checkouts: projects of this node
  *     [trigger]
  *     commit   = main release-*      branches (globs)
  *     quiet    = 3m
@@ -35,26 +35,26 @@
  *     run     = make test            steps, in order
  *     hxci    = run                  hxci's own step (§6.4)
  */
-#ifndef HXCC_STATION_H
-#define HXCC_STATION_H
+#ifndef HXCC_NODECONF_H
+#define HXCC_NODECONF_H
 
 #include <stddef.h>
 
 #include "util.h"
 
-typedef struct st_project
+typedef struct nc_project
 {
     char *name;
     char *vcs;           /* "git" */
     char *url;
     char *branch;        /* NULL: the repository's HEAD */
     char *pipeline;      /* ".hxcc" in the repo, or an absolute path when file: */
-    int pipeline_file;   /* pipeline is a file beside the station */
-} st_project;
+    int pipeline_file;   /* pipeline is a file beside the nodeconf */
+} nc_project;
 
-typedef struct station
+typedef struct nodeconf
 {
-    char *dir;           /* the instance's folder: work/, jobs/, history */
+    char *dir;           /* the node's folder: work/, jobs/, history */
     char *name;
     int slots;
     hx_vec labels;       /* char * */
@@ -62,26 +62,26 @@ typedef struct station
     char *hxci;          /* NULL: "hxci" from PATH, unless built from `with` */
     int poll_s;
     int keep;
-    st_project *projects;
+    nc_project *projects;
     int nprojects;
-} station;
+} nodeconf;
 
 /*
- * Reads <dir>/hxcc.station and, with an instance, <dir>/instances/<name>/
- * hxcc.station over it (its keys win; a project of the same name replaces
- * the shared one). The instance's folder is where its files go; without an
- * instance it is dir. 0 on success, else -1 and why in err.
+ * Reads <dir>/hxcc.node and, with a node, <dir>/nodes/<name>/
+ * hxcc.node over it (its keys win; a project of the same name replaces
+ * the shared one). The node's folder is where its files go; without an
+ * node it is dir. 0 on success, else -1 and why in err.
  */
-int station_load(const char *dir, const char *instance, station *pst,
+int nodeconf_load(const char *dir, const char *nodename, nodeconf *pst,
                  char *err, size_t errsize);
-/* The same from the files' text (shared_text NULL: no hxcc.station; the
+/* The same from the files' text (shared_text NULL: no hxcc.node; the
  * paths are only for messages and file: pipelines). */
-int station_load_text(const char *dir, const char *instance,
+int nodeconf_load_text(const char *dir, const char *nodename,
                       const char *shared_text, const char *inst_text,
-                      station *pst, char *err, size_t errsize);
-void station_free(station *pst);
-const st_project *station_project(const station *pst, const char *name);
-int station_has_labels(const station *pst, const hx_vec *pwanted);
+                      nodeconf *pst, char *err, size_t errsize);
+void nodeconf_free(nodeconf *pst);
+const nc_project *nodeconf_project(const nodeconf *pst, const char *name);
+int nodeconf_has_labels(const nodeconf *pst, const hx_vec *pwanted);
 
 enum { STEP_RUN, STEP_HXCI };
 
