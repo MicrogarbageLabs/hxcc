@@ -1,0 +1,7 @@
+# hxci (https://github.com/MicrogarbageLabs/hxci) runs the daemon's
+# self-tests: ./build.sh builds them, then  hxci run  (or build.sh runs
+# the binary by itself).
+temp = "build"
+
+[[binaries]]
+glob = "build/posix/run_tests_*"

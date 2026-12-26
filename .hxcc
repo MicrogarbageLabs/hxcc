@@ -1,0 +1,14 @@
+# hxcc's own pipeline: hxcc can test itself.
+name = hxcc
+with = hxci hxui
+
+[trigger]
+commit   = main
+upstream = hxci hxui
+nightly  = 03:00
+
+[stage linux]
+on   = linux
+run  = ./build.sh --no-test
+hxci = run
+run  = make test

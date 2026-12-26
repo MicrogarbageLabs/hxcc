@@ -1,7 +1,8 @@
 # hxcc: design
 
-Status: draft, 2026-12-21. Built so far (2026-12-24): the command panel
-(§13) against a simulated root; the daemon is not started. "hxcc" (hx
+Status: draft, 2026-12-21. Built so far: the command panel (§13) against
+a simulated root (2026-12-24); the daemon as one headless node, the first
+part of milestone 1 (2026-12-25, §17). "hxcc" (hx
 command center) is a working name.
 
 hxcc is a CI server for the hx projects and anything else that tests with
@@ -619,7 +620,8 @@ running the self-tests.
 
 - **`--events FILE`**: a JSON line as each test starts and ends, so the
   command panel shows progress while a run goes instead of after
-  `summary.json`.
+  `summary.json`. **Built** (hxci `f225d40`); hxcc passes it on every
+  hxci step.
 - **`--run-name NAME`**: name the run folder after the hxcc job, to find a
   job's run on an agent.
 - **Test owners** (optional): `.owner` in `HXTEST`, or a `CODEOWNERS`-like
@@ -637,6 +639,22 @@ running the self-tests.
 4. **Blame.** Culprit narrowing with `hxci affected`, reruns before
    blaming, escalation, redemption.
 5. **More.** hg, p4 and fossil; bisection; webhooks; reports and trends.
+
+**Milestone 1 so far** (2026-12-25): the station (with instances) and
+`.hxcc` parsing; git, through a mirror per project in `repos/` that polls
+fetch into and checkouts clone from; commit triggers with `quiet`,
+`upstream` and `nightly`, a newer batch replacing a queued one; the queue
+by priority with one job per project at a time, `on =` labels checked
+against the node's, `after =` ordering and skipping; jobs as a series of
+`sh` actions driven from one thread (checkouts side by side, hxci built
+once per revision from `with`, the steps, the hxci step with `--temp`,
+`--junit`, `--events`, `--json` and `--affected --since` the last green
+revision or `--no-cache --strict`); suspects named when a commit run fails
+after a pass (the commits since, unnarrowed). History is `history.jsonl`
+for now; each job keeps `jobs/<id>/` (its log, hxci's summary, JUnit and
+events). Not yet: svn, SQLite, email, `after` and `at` triggers, `keep`
+and `take` between nodes, `shell = cmd`, the manual trigger while serving
+(it waits for the CLI, §13).
 
 ---
 

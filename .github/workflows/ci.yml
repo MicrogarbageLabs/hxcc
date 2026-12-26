@@ -1,5 +1,6 @@
-# Builds the command panel and runs its self-test on every push and pull request.
-# hxui is checked out beside hxcc, where the Makefile looks for it (HXUI=../hxui).
+# Builds the daemon and the command panel and runs their self-tests on every push
+# and pull request. hxui and hxci are checked out beside hxcc, where the Makefile
+# (HXUI=../hxui) and build.sh (hxtests.h from ../hxci) look for them.
 # No display and no GPU on the runners: on Linux the panel draws offscreen (hxui's
 # plat_headless.c, Mesa's surfaceless EGL) with llvmpipe; on Windows it draws in a
 # Win32 window through Mesa's opengl32.dll, as hxui's own CI does.
@@ -11,9 +12,10 @@ on:
   workflow_dispatch:
 
 jobs:
-  # The self-test offscreen (src/ as strict C99, the panel with -Werror), the same under
-  # ASan and UBSan, then the builds that can't run here: X11 with gcc and clang, and
-  # Windows cross-compiled with MinGW-w64.
+  # The daemon's self-tests (real git repositories, sh steps) with gcc, clang, and
+  # under ASan and UBSan. The panel's self-test offscreen, the same under ASan and
+  # UBSan, then the builds that can't run here: X11 with gcc and clang, and Windows
+  # cross-compiled with MinGW-w64.
   linux:
     name: Linux gcc, clang, MinGW cross
     runs-on: ubuntu-latest
@@ -25,6 +27,10 @@ jobs:
         with:
           repository: MicrogarbageLabs/hxui
           path: hxui
+      - uses: actions/checkout@v7
+        with:
+          repository: MicrogarbageLabs/hxci
+          path: hxci
       - name: Install EGL, GLES2, Mesa, DejaVu, clang and MinGW-w64
         run: |
           sudo apt-get update
@@ -36,10 +42,37 @@ jobs:
           clang --version | head -n 1
           x86_64-w64-mingw32-gcc --version | head -n 1
           git -C hxui log --oneline -1
-      - name: Self-test
+          git -C hxci log --oneline -1
+      - name: git's identity, for the commits the daemon's tests make
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+      - name: Daemon (gcc)
+        working-directory: hxcc
+        run: ./build.sh
+      - name: Daemon (clang)
+        working-directory: hxcc
+        run: CC=clang OUT=build/clang ./build.sh
+      - name: Daemon under ASan and UBSan
+        working-directory: hxcc
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: CC="gcc -fsanitize=address,undefined -fno-sanitize-recover=undefined" OUT=build/san ./build.sh
+      - name: Daemon's tests through hxci
+        working-directory: hxcc
+        run: |
+          cc -std=c99 -O2 -I../hxci/include -o build/hxci $(ls ../hxci/src/*.c | grep -v plat_win32) -pthread
+          build/hxci run
+      - name: Daemon for Windows (MinGW-w64, cross)
+        working-directory: hxcc
+        run: |
+          x86_64-w64-mingw32-gcc -std=c99 -Wall -Wextra -Wpedantic -Werror -Isrc -o build/hxcc.exe \
+            src/main.c src/node.c src/station.c src/conf.c src/vcs.c src/util.c src/json.c src/glob.c src/plat_win32.c
+      - name: Panel self-test
         working-directory: hxcc
         run: make test
-      - name: Self-test under ASan and UBSan
+      - name: Panel self-test under ASan and UBSan
         working-directory: hxcc
         env:
           ASAN_OPTIONS: detect_leaks=1
@@ -63,8 +96,8 @@ jobs:
           path: hxcc/build/selftest.ppm
           if-no-files-found: ignore
 
-  # Natively under MSYS2 (MinGW gcc, UCRT): build panel.exe and run its self-test in a
-  # real Win32 window. The runner has no GPU and Windows' own OpenGL is 1.1, so Mesa's
+  # Natively under MSYS2 (MinGW gcc, UCRT): the daemon and its self-tests (MSYS2's sh
+  # and git run the steps), then panel.exe and its self-test in a real Win32 window. The runner has no GPU and Windows' own OpenGL is 1.1, so Mesa's
   # opengl32.dll goes beside the program, where Windows looks first. The fonts are
   # Windows' own (Segoe UI, Consolas).
   windows:
@@ -81,6 +114,10 @@ jobs:
         with:
           repository: MicrogarbageLabs/hxui
           path: hxui
+      - uses: actions/checkout@v7
+        with:
+          repository: MicrogarbageLabs/hxci
+          path: hxci
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -90,14 +127,21 @@ jobs:
         run: |
           gcc --version | head -n 1
           git -C hxui log --oneline -1
-      - name: Build
+          git -C hxci log --oneline -1
+      - name: Daemon
+        working-directory: hxcc
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+          ./build.sh
+      - name: Panel
         working-directory: hxcc
         run: make win WIN_CC=gcc
       - name: Mesa's OpenGL beside the panel
         run: |
           test -f /ucrt64/bin/opengl32.dll || { echo "no opengl32.dll in MSYS2's mesa package"; exit 1; }
           cp /ucrt64/bin/opengl32.dll hxcc/build/
-      - name: Self-test
+      - name: Panel self-test
         working-directory: hxcc
         env:
           GALLIUM_DRIVER: llvmpipe     # Mesa on Windows prefers d3d12 (here on WARP); draw in software
