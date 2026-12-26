@@ -50,6 +50,30 @@ const char *conf_get(const conf_sec *psec, const char *key);
 const conf_sec *conf_find(const conf *pconf, const char *kind,
                           const char *name);
 
+/*
+ * Editing a file's text one key or section at a time, keeping its
+ * spacing and comments (the command panel writes stations this way).
+ * kind NULL: the keys before any section. Each returns new text.
+ *
+ * conf_text_set: key set to value. The key's first line keeps its spacing
+ * and its comment and gets the new value; its other lines go. A new key
+ * goes after the section's last setting. value NULL or "": every line of
+ * the key goes. A missing section is added at the end.
+ */
+char *conf_text_set(const char *text, const char *kind, const char *name,
+                    const char *key, const char *value);
+
+/* The section's header line is renamed: [kind name] becomes [kind newname]. */
+char *conf_text_rename(const char *text, const char *kind, const char *name,
+                       const char *newname);
+
+/* The section goes: its header, its lines, and the comment lines right
+ * above the header (with no blank line between), which belong to it. */
+char *conf_text_drop(const char *text, const char *kind, const char *name);
+
+/* Whether the text has the section. */
+int conf_text_has(const char *text, const char *kind, const char *name);
+
 /* Splits a value at whitespace; the words are new strings in pvec. */
 struct hx_vec;
 void conf_words(const char *value, struct hx_vec *pvec);

@@ -131,6 +131,63 @@ static int station_projects_(station *pst, const conf *pconf,
 int station_load(const char *dir, const char *instance, station *pst,
                  char *err, size_t errsize)
 {
+    char *pshared_path = hx_path_join(dir, "hxcc.station");
+    char *pinst_dir = NULL;
+    char *pinst_path = NULL;
+    char *pshared_text = NULL;
+    char *pinst_text = NULL;
+    int rc = -1;
+
+    memset(pst, 0, sizeof *pst);
+    if (instance)
+    {
+        pinst_dir = hx_path_join(dir, "instances");
+        pinst_path = hx_path_join(pinst_dir, instance);
+        free(pinst_dir);
+        pinst_dir = pinst_path;
+        pinst_path = hx_path_join(pinst_dir, "hxcc.station");
+        free(pinst_dir);
+        if (!plat_is_file(pinst_path))
+        {
+            snprintf(err, errsize, "no instance %s: %s is missing", instance,
+                     pinst_path);
+            goto done;
+        }
+        pinst_text = hx_read_file(pinst_path, NULL);
+        if (!pinst_text)
+        {
+            snprintf(err, errsize, "cannot read %s", pinst_path);
+            goto done;
+        }
+    }
+    if (plat_is_file(pshared_path))
+    {
+        pshared_text = hx_read_file(pshared_path, NULL);
+        if (!pshared_text)
+        {
+            snprintf(err, errsize, "cannot read %s", pshared_path);
+            goto done;
+        }
+    }
+    else if (!pinst_text)
+    {
+        snprintf(err, errsize, "no station: %s is missing", pshared_path);
+        goto done;
+    }
+    rc = station_load_text(dir, instance, pshared_text, pinst_text, pst, err,
+                           errsize);
+done:
+    free(pshared_text);
+    free(pinst_text);
+    free(pshared_path);
+    free(pinst_path);
+    return rc;
+}
+
+int station_load_text(const char *dir, const char *instance,
+                      const char *shared_text, const char *inst_text,
+                      station *pst, char *err, size_t errsize)
+{
     conf shared;
     conf inst;
     int have_shared = 0;
@@ -151,25 +208,19 @@ int station_load(const char *dir, const char *instance, station *pst,
         pst->dir = hx_path_join(pinst_dir, instance);
         free(pinst_dir);
         pinst_path = hx_path_join(pst->dir, "hxcc.station");
-        if (!plat_is_file(pinst_path))
-        {
-            snprintf(err, errsize, "no instance %s: %s is missing", instance,
-                     pinst_path);
-            goto done;
-        }
     }
     else
         pst->dir = hx_strdup(dir);
 
-    if (plat_is_file(pshared_path))
+    if (shared_text)
     {
-        if (conf_load(pshared_path, &shared, err, errsize) != 0)
+        if (conf_parse(shared_text, pshared_path, &shared, err, errsize) != 0)
             goto done;
         have_shared = 1;
     }
-    if (pinst_path)
+    if (instance && inst_text)
     {
-        if (conf_load(pinst_path, &inst, err, errsize) != 0)
+        if (conf_parse(inst_text, pinst_path, &inst, err, errsize) != 0)
             goto done;
         have_inst = 1;
     }

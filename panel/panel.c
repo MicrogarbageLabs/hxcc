@@ -15,9 +15,16 @@
  *
  *  For now the root is simulated (src/sim.c), and the header says so.
  *
- *    panel                   the window
- *    panel --shot out.ppm    draw once, save a screenshot, exit
- *    panel --selftest [ppm]  click through a script, check what it did
+ *  The Station page edits a station folder on this machine (src/stedit.h):
+ *  the projects of hxcc.station and of each instances/<name>/hxcc.station,
+ *  one key at a time, keeping the files' spacing and comments. Every change
+ *  is checked the way hxcc reads the station; Save writes the files.
+ *
+ *    panel [--station DIR]           the window (DIR: else HXCC_DIR)
+ *    panel --shot out.ppm            draw once, save a screenshot, exit
+ *    panel --selftest [ppm]          click through a script, check what it did (the
+ *                                    Station page's part writes selftest-station/
+ *                                    beside the screenshot, or the panel)
  *
  *  Keys: Ctrl+Q quits. Fonts: DejaVu Sans and Sans Mono (Segoe UI and
  *  Consolas on Windows), or HXCC_FONT and HXCC_MONO.
@@ -26,6 +33,10 @@
  * ============================================================ */
 #include "hxui.h"
 #include "client.h"
+#include "stedit.h"
+#include "station.h"
+#include "plat.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +72,12 @@ static uint32_t seen_version = ~0u;
 static hxu_surface *header, *tree, *sched, *jobs, *logv, *field_s;
 static hxu_surface *b_approve, *b_drain, *b_resume, *b_remove;
 
+static hxu_surface *pg_root, *pg_station;   /* the pages: one shown at a time */
+static int page;                             /* 0 the root, 1 the station */
+static stedit se;                            /* the Station page's folder */
+static int se_ok;                            /* one is open */
+static hxu_rect tab_r[2];
+
 static int sel_node = -1, sel_job = -1;
 static int scroll_tree, scroll_sched, scroll_jobs;
 static int hover_tree = -1, hover_sched = -1, hover_jobs = -1;
@@ -69,7 +86,7 @@ static char toast[128];
 static int toast_bad;
 static int64_t toast_until;
 
-enum { B_APPROVE = 1, B_DRAIN, B_RESUME, B_REMOVE, B_ADD };
+enum { B_APPROVE = 1, B_DRAIN, B_RESUME, B_REMOVE, B_ADD, B_PADD, B_PREMOVE, B_REVERT, B_SAVE };
 
 static hxcc_view *V(void) { return &link_->view; }
 static int64_t mono_ms(void) { return fake_mono >= 0 ? fake_mono : (int64_t)(hxu_time_us(ui) / 1000); }
@@ -618,13 +635,29 @@ static void draw_header(hxu_surface *s, hxu_canvas *c) {
     x += HXU_DP(22);
     x += text(c, sans, HXU_DP(16), x, base, "hxcc", 0, TEXT) + HXU_DP(8);
     x += text(c, sans, HXU_DP(14), x, base, "command panel", 0, DIM) + HXU_DP(20);
-    char tmp[96];
-    snprintf(tmp, sizeof tmp, "root %s", V()->root);
-    x += text(c, sans, HXU_DP(13), x, base, tmp, 0, TEXT) + HXU_DP(10);
-    hxu_unit cw = text_w(sans, HXU_DP(11), V()->link, -1) + HXU_DP(20);
-    chip(c, (hxu_rect){ x, b.h / 2 - HXU_DP(10), cw, HXU_DP(20) }, V()->link,
-         strcmp(V()->link, "simulated") ? GREEN : YELLOW);
-    x += cw + HXU_DP(20);
+    static const char *tabs[2] = { "Root", "Station" };
+    for (int i = 0; i < 2; i++) {                    /* the pages */
+        hxu_unit w = text_w(sans, HXU_DP(13), tabs[i], -1) + HXU_DP(24);
+        tab_r[i] = (hxu_rect){ x, b.h / 2 - HXU_DP(13), w, HXU_DP(26) };
+        if (i == page) hxu_fill(c, tab_r[i], HXU_DP(6), ALPHA(ACCENT, 70));
+        else hxu_stroke(c, tab_r[i], HXU_DP(6), HXU_DP(1), LINE);
+        text(c, sans, HXU_DP(13), x + HXU_DP(12), mid(sans, HXU_DP(13), tab_r[i].y, tab_r[i].h), tabs[i], 0,
+             i == page ? TEXT : DIM);
+        x += w + HXU_DP(6);
+    }
+    x += HXU_DP(14);
+    char tmp[300];
+    if (page == 0) {
+        snprintf(tmp, sizeof tmp, "root %s", V()->root);
+        x += text(c, sans, HXU_DP(13), x, base, tmp, 0, TEXT) + HXU_DP(10);
+        hxu_unit cw = text_w(sans, HXU_DP(11), V()->link, -1) + HXU_DP(20);
+        chip(c, (hxu_rect){ x, b.h / 2 - HXU_DP(10), cw, HXU_DP(20) }, V()->link,
+             strcmp(V()->link, "simulated") ? GREEN : YELLOW);
+        x += cw + HXU_DP(20);
+    } else {
+        snprintf(tmp, sizeof tmp, "%s", se_ok ? se.dir : "no station folder");
+        x += text(c, sans, HXU_DP(13), x, base, tmp, HXU_DP(360), se_ok ? TEXT : DIM) + HXU_DP(20);
+    }
 
     time_t t = (time_t)(V()->now / 1000);
     struct tm *g = gmtime(&t);
@@ -642,11 +675,32 @@ static void draw_header(hxu_surface *s, hxu_canvas *c) {
     }
     if (toast[0] && mono_ms() < toast_until) {
         text(c, sans, HXU_DP(13), x, base, toast, cr - x, toast_bad ? RED : GREEN);
+    } else if (page == 1) {
+        if (se_ok && stedit_dirty(&se, -1)) text(c, sans, HXU_DP(13), x, base, "unsaved changes", cr - x, YELLOW);
     } else {
         snprintf(tmp, sizeof tmp, broken == 1 ? "1 project broken" : "%d projects broken", broken);
         if (broken) text(c, sans, HXU_DP(13), x, base, tmp, cr - x, RED);
         else text(c, sans, HXU_DP(13), x, base, "everything green", cr - x, GREEN);
     }
+}
+
+static void commit_focused(void);
+static void show_page(int p) {
+    if (p == page) return;
+    commit_focused();
+    hxu_focus(NULL);
+    page = p;
+    hxu_set_flags(pg_root, page == 0 ? 0 : HXU_HIDDEN, page == 0 ? HXU_HIDDEN : 0);
+    hxu_set_flags(pg_station, page == 1 ? 0 : HXU_HIDDEN, page == 1 ? HXU_HIDDEN : 0);
+    hxu_invalidate(header);
+}
+
+static int on_header(hxu_surface *s, hxu_event *e) {
+    (void)s;
+    if (e->phase != HXU_PHASE_TARGET || e->type != HXU_EV_POINTER_DOWN) return 0;
+    hxu_pointer *p = e->data;
+    for (int i = 0; i < 2; i++) if (in(tab_r[i], p->x, p->y)) show_page(i);
+    return 1;
 }
 
 /* ---- buttons ---------------------------------------------------------------------- */
@@ -684,9 +738,9 @@ static int on_button(hxu_surface *s, hxu_event *e) {
 
 static hxu_surface *make_button(hxu_surface *parent, const char *name, const char *label, int id, hxu_color col,
                                 hxu_anchor a, hxu_unit l, hxu_unit t, hxu_unit r, hxu_unit bm) {
-    static button all[8];                            /* the panel has five; they live as long as it does */
+    static button all[16];                           /* the panel has nine; they live as long as it does */
     static int n;
-    button *b = &all[n++ % 8];
+    button *b = &all[n++ % 16];
     b->text = label; b->id = id; b->color = col;
     return hxu_surface_new(parent, &(hxu_surface_desc){ .name = name, .anchor = a, .l = l, .t = t, .r = r, .b = bm,
                                                         .draw = draw_button, .on = on_button, .user = b });
@@ -703,78 +757,478 @@ static void refresh_actions(void) {
     gray(b_remove, !mgr);
 }
 
-/* ---- the field for a new schedule ---------------------------------------------- */
-typedef struct { char text[64]; int len, caret; } field;
-static field fld;
+/* ---- text fields ---------------------------------------------------------------- */
+enum { F_SCHED = 1, F_NAME, F_REPO, F_BRANCH, F_PIPE, F_NEW };
+typedef struct {
+    char text[256];
+    int len, caret, max, id, start;  /* start: the first byte shown, so the caret stays in sight */
+    const char *hint;
+    int pfile;                       /* the project the field was filled from (Station page) */
+    char pname[72];
+} field;
 #define FIELD_HINT "project  commit main | nightly 03:30 | every 2h"
+static field fld = { .max = 64, .id = F_SCHED, .hint = FIELD_HINT };
+
+static int utf8_back(const char *t, int i) { do i--; while (i > 0 && (t[i] & 0xC0) == 0x80); return i < 0 ? 0 : i; }
+static int utf8_fwd(const char *t, int n, int i) { do i++; while (i < n && (t[i] & 0xC0) == 0x80); return i > n ? n : i; }
+
+static void field_put(field *f, const char *v) {
+    snprintf(f->text, sizeof f->text, "%s", v ? v : "");
+    f->len = (int)strlen(f->text);
+    if (f->len >= f->max) { f->len = f->max - 1; f->text[f->len] = 0; }
+    f->caret = f->len;
+    f->start = 0;
+}
 
 static void draw_field(hxu_surface *s, hxu_canvas *c) {
+    field *f = hxu_user(s);
     hxu_rect r = hxu_bounds(s);
     int focused = hxu_focused(ui) == s;
     hxu_fill(c, r, HXU_DP(6), HXU_RGB(22, 24, 30));
     hxu_stroke(c, r, HXU_DP(6), HXU_DP(focused ? 2 : 1), focused ? ACCENT : LINE);
     if (!sans) return;
-    hxu_unit base = mid(sans, HXU_DP(13), 0, r.h);
-    if (!fld.len && !focused) { text(c, sans, HXU_DP(13), HXU_DP(10), base, FIELD_HINT, r.w - HXU_DP(20), DIM); return; }
-    hxu_draw_text(c, sans, HXU_DP(13), HXU_DP(10), base, fld.text, fld.len, TEXT);
+    hxu_unit base = mid(sans, HXU_DP(13), 0, r.h), room = r.w - HXU_DP(20);
+    if (!f->len && !focused) { text(c, sans, HXU_DP(13), HXU_DP(10), base, f->hint, room, DIM); return; }
+    if (f->start > f->caret) f->start = f->caret;
+    while (focused && f->start < f->caret && text_w(sans, HXU_DP(13), f->text + f->start, f->caret - f->start) > room)
+        f->start = utf8_fwd(f->text, f->len, f->start);
+    if (!focused) f->start = 0;
+    text(c, sans, HXU_DP(13), HXU_DP(10), base, f->text + f->start, room, TEXT);
     if (focused) {
-        hxu_unit cx = HXU_DP(10) + text_w(sans, HXU_DP(13), fld.text, fld.caret);
+        hxu_unit cx = HXU_DP(10) + text_w(sans, HXU_DP(13), f->text + f->start, f->caret - f->start);
         hxu_fill(c, (hxu_rect){ cx, HXU_DP(7), HXU_DP(2), r.h - HXU_DP(14) }, 0, ACCENT);
     }
 }
 
-static int utf8_back(const char *t, int i) { do i--; while (i > 0 && (t[i] & 0xC0) == 0x80); return i < 0 ? 0 : i; }
-static int utf8_fwd(const char *t, int n, int i) { do i++; while (i < n && (t[i] & 0xC0) == 0x80); return i > n ? n : i; }
-
 static void add_schedule(void) {
     if (!fld.len) { say(1, "%s", "write a schedule: " FIELD_HINT); return; }
     char msg[96];
-    snprintf(msg, sizeof msg, "added: %s", fld.text);
-    if (send(HXCC_CMD_SCHED_ADD, 0, 0, fld.text, msg) == 0) { fld.len = fld.caret = 0; fld.text[0] = 0; }
+    snprintf(msg, sizeof msg, "added: %.80s", fld.text);
+    if (send(HXCC_CMD_SCHED_ADD, 0, 0, fld.text, msg) == 0) field_put(&fld, "");
     hxu_invalidate(field_s);
 }
 
+static void field_enter(field *f);
+static void field_commit(field *f);
+static void field_escape(field *f);
+
 static int on_field(hxu_surface *s, hxu_event *e) {
+    field *f = hxu_user(s);
     if (e->phase != HXU_PHASE_TARGET) return 0;
     switch (e->type) {
-    case HXU_EV_FOCUS: case HXU_EV_BLUR: hxu_invalidate(s); return 0;
+    case HXU_EV_FOCUS: hxu_invalidate(s); return 0;
+    case HXU_EV_BLUR: field_commit(f); hxu_invalidate(s); return 0;
     case HXU_EV_POINTER_DOWN:
-        if (sans) fld.caret = hxu_text_index(sans, HXU_DP(13), fld.text, fld.len, ((hxu_pointer *)e->data)->x - HXU_DP(10));
+        if (sans) f->caret = f->start + hxu_text_index(sans, HXU_DP(13), f->text + f->start, f->len - f->start,
+                                                       ((hxu_pointer *)e->data)->x - HXU_DP(10));
         hxu_invalidate(s);
         return 1;
     case HXU_EV_TEXT: {
         const char *t = ((hxu_text *)e->data)->utf8;
         int n = (int)strlen(t);
-        if (fld.len + n >= (int)sizeof fld.text) return 1;
-        memmove(fld.text + fld.caret + n, fld.text + fld.caret, (size_t)(fld.len - fld.caret));
-        memcpy(fld.text + fld.caret, t, (size_t)n);
-        fld.len += n; fld.caret += n; fld.text[fld.len] = 0;
+        if (f->len + n >= f->max) return 1;
+        memmove(f->text + f->caret + n, f->text + f->caret, (size_t)(f->len - f->caret));
+        memcpy(f->text + f->caret, t, (size_t)n);
+        f->len += n; f->caret += n; f->text[f->len] = 0;
         hxu_invalidate(s);
         return 1;
     }
     case HXU_EV_KEY_DOWN: {
         hxu_key *k = e->data;
-        int c = fld.caret;
+        int c = f->caret;
         if (k->mods & HXU_MOD_CTRL) return 0;        /* shortcuts go on to the root */
         switch (k->key) {
-        case HXU_KEY_LEFT: fld.caret = utf8_back(fld.text, c); break;
-        case HXU_KEY_RIGHT: fld.caret = utf8_fwd(fld.text, fld.len, c); break;
-        case HXU_KEY_HOME: fld.caret = 0; break;
-        case HXU_KEY_END: fld.caret = fld.len; break;
+        case HXU_KEY_LEFT: f->caret = utf8_back(f->text, c); break;
+        case HXU_KEY_RIGHT: f->caret = utf8_fwd(f->text, f->len, c); break;
+        case HXU_KEY_HOME: f->caret = 0; break;
+        case HXU_KEY_END: f->caret = f->len; break;
         case HXU_KEY_BACKSPACE: case HXU_KEY_DELETE: {
-            int a = k->key == HXU_KEY_BACKSPACE ? utf8_back(fld.text, c) : c;
-            int b = k->key == HXU_KEY_BACKSPACE ? c : utf8_fwd(fld.text, fld.len, c);
-            if (b > a) { memmove(fld.text + a, fld.text + b, (size_t)(fld.len - b + 1)); fld.len -= b - a; fld.caret = a; }
+            int a = k->key == HXU_KEY_BACKSPACE ? utf8_back(f->text, c) : c;
+            int b = k->key == HXU_KEY_BACKSPACE ? c : utf8_fwd(f->text, f->len, c);
+            if (b > a) { memmove(f->text + a, f->text + b, (size_t)(f->len - b + 1)); f->len -= b - a; f->caret = a; }
             break;
         }
-        case HXU_KEY_ENTER: add_schedule(); break;
-        case HXU_KEY_ESCAPE: hxu_focus(NULL); break;
+        case HXU_KEY_ENTER: field_enter(f); break;
+        case HXU_KEY_ESCAPE: field_escape(f); hxu_focus(NULL); break;
         }
         hxu_invalidate(s);
         return 1;
     }
     }
     return 0;
+}
+
+static hxu_surface *field_new(hxu_surface *parent, const char *name, field *f, hxu_anchor a, hxu_unit l, hxu_unit t,
+                              hxu_unit r, hxu_unit b) {
+    return hxu_surface_new(parent, &(hxu_surface_desc){ .name = name, .anchor = a, .l = l, .t = t, .r = r, .b = b,
+                                                        .draw = draw_field, .on = on_field, .user = f,
+                                                        .flags = HXU_FOCUSABLE });
+}
+
+/* ---- the Station page: a station folder's projects ------------------------------ */
+static char se_why[256];             /* else why not */
+static int cur_file;                  /* the file shown: 0 hxcc.station, then the instances */
+static int sel_pfile = -1;           /* the selected project: its file and name */
+static char sel_pname[72];
+static int scroll_proj, hover_proj = -1, scroll_text;
+static hxu_rect file_r[16];
+static int file_rn;
+
+static hxu_surface *files_s, *plist, *ftext, *fnew_s, *f_s[4];
+static hxu_surface *b_padd, *b_premove, *b_revert, *b_save;
+static field f_name = { .max = 65, .id = F_NAME, .hint = "one word" };
+static field f_repo = { .max = 256, .id = F_REPO, .hint = "git https://example.com/project.git" };
+static field f_branch = { .max = 128, .id = F_BRANCH, .hint = "the repository's default branch" };
+static field f_pipe = { .max = 256, .id = F_PIPE, .hint = ".hxcc in the repository, or file:path beside the station" };
+static field f_new = { .max = 65, .id = F_NEW, .hint = "new project's name" };
+static field *const pfields[4] = { &f_name, &f_repo, &f_branch, &f_pipe };
+static const char *const pfield_labels[4] = { "Name", "Repository", "Branch", "Pipeline" };
+
+#define FY0   HXU_DP(48)                     /* the Project card's fields: the first one's top */
+#define FSTEP HXU_DP(40)
+#define FH    HXU_DP(30)
+
+static const char *file_short(int i) { return i == 0 ? "hxcc.station" : se.files[i].instance; }
+
+static const se_project *proj_at(int file, const char *name) {
+    int i = se_ok && file >= 0 ? stedit_find(&se, file, name) : -1;
+    return i >= 0 ? &se.projects[i] : NULL;
+}
+static const se_project *sel_proj(void) { return proj_at(sel_pfile, sel_pname); }
+static int sel_inherited(void) { return sel_proj() && sel_pfile != cur_file; }
+
+static const char *proj_value(const se_project *p, int id) {
+    switch (id) {
+    case F_NAME: return p->name;
+    case F_REPO: return p->repo;
+    case F_BRANCH: return p->branch;
+    case F_PIPE: return p->pipeline;
+    }
+    return "";
+}
+static const char *field_key(int id) {
+    return id == F_NAME ? "name" : id == F_REPO ? "repo" : id == F_BRANCH ? "branch" : "pipeline";
+}
+
+/* the rows of the project list: the file's own, then (for an instance) the
+ * shared ones it doesn't replace, which it gets as they are */
+static int prow_n, prow_ix[256], prow_inh[256];
+static void prows_order(void) {
+    prow_n = 0;
+    if (!se_ok) return;
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < se.nprojects && prow_n < 256; i++) {
+            const se_project *p = &se.projects[i];
+            if (pass == 0 && p->file != cur_file) continue;
+            if (pass == 1 && (cur_file == 0 || p->file != 0 || stedit_find(&se, cur_file, p->name) >= 0)) continue;
+            prow_ix[prow_n] = i;
+            prow_inh[prow_n++] = pass;
+        }
+}
+
+static void station_dirty_all(void) {
+    hxu_surface *all[] = { files_s, plist, ftext, hxu_parent(plist), hxu_parent(f_s[0]), hxu_parent(ftext), header,
+                           f_s[0], f_s[1], f_s[2], f_s[3] };
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (all[i]) hxu_invalidate(all[i]);
+}
+
+static void station_buttons(void) {
+    const se_project *p = sel_proj();
+    int dirty = se_ok && stedit_dirty(&se, -1);
+    ((button *)hxu_user(b_premove))->text = sel_inherited() ? "Override here" : "Remove";
+    gray(b_premove, !p);
+    gray(b_save, !dirty);
+    gray(b_revert, !dirty);
+    gray(b_padd, !se_ok);
+    gray(fnew_s, !se_ok);
+    for (int i = 0; i < 4; i++) gray(f_s[i], !p || sel_inherited());
+    hxu_invalidate(b_premove);
+}
+
+/* the fields show the selected project as it is now */
+static void fields_load(void) {
+    const se_project *p = sel_proj();
+    for (int i = 0; i < 4; i++) {
+        field_put(pfields[i], p ? proj_value(p, pfields[i]->id) : "");
+        pfields[i]->pfile = sel_pfile;
+        snprintf(pfields[i]->pname, sizeof pfields[i]->pname, "%s", sel_pname);
+    }
+    station_buttons();
+    station_dirty_all();
+}
+
+static void select_project(int file, const char *name) {
+    sel_pfile = name ? file : -1;
+    snprintf(sel_pname, sizeof sel_pname, "%s", name ? name : "");
+    fields_load();
+}
+
+/* a project field's text into the station, for the project it was filled from */
+static void field_commit(field *f) {
+    if (f->id == F_SCHED || f->id == F_NEW) return;
+    const se_project *p = proj_at(f->pfile, f->pname);
+    if (!p || f->pfile != cur_file) return;           /* gone, or a shared one seen from an instance */
+    if (!strcmp(f->text, proj_value(p, f->id))) return;
+    char err[256], was[72];
+    snprintf(was, sizeof was, "%s", f->pname);
+    if (stedit_set(&se, f->pfile, was, field_key(f->id), f->text, err, sizeof err)) { say(1, "%s", err); return; }
+    if (f->id == F_NAME) {                           /* renamed: every field follows it */
+        for (int i = 0; i < 4; i++) snprintf(pfields[i]->pname, sizeof pfields[i]->pname, "%.70s", f->text);
+        if (sel_pfile == f->pfile && !strcmp(sel_pname, was)) snprintf(sel_pname, sizeof sel_pname, "%.70s", f->text);
+    }
+    p = proj_at(f->pfile, f->pname);
+    if (p) field_put(f, proj_value(p, f->id));       /* as the file holds it: trimmed */
+    station_buttons();
+    station_dirty_all();
+}
+
+/* whatever is being typed in a field goes in before anything else happens */
+static void commit_focused(void) {
+    hxu_surface *s = hxu_focused(ui);
+    for (int i = 0; i < 4; i++) if (s && s == f_s[i]) field_commit(pfields[i]);
+}
+
+static void add_project(void) {
+    char err[256], name[72];
+    if (!se_ok) return;
+    if (!f_new.len) { say(1, "%s", "write the new project's name, then Add"); return; }
+    snprintf(name, sizeof name, "%.70s", f_new.text);
+    if (stedit_add(&se, cur_file, name, "", err, sizeof err)) { say(1, "%s", err); return; }
+    field_put(&f_new, "");
+    select_project(cur_file, name);
+    field_put(&f_repo, "git ");                      /* the address is next */
+    hxu_focus(f_s[1]);
+    say(0, "%s added: its repository is next", name);
+}
+
+static void field_enter(field *f) {
+    if (f->id == F_SCHED) add_schedule();
+    else if (f->id == F_NEW) add_project();
+    else { field_commit(f); hxu_focus(NULL); }
+}
+
+static void field_escape(field *f) {
+    const se_project *p = proj_at(f->pfile, f->pname);
+    if (f->id != F_SCHED && f->id != F_NEW) field_put(f, p ? proj_value(p, f->id) : "");
+}
+
+static void remove_or_override(void) {
+    char err[256], name[72];
+    const se_project *p = sel_proj();
+    if (!p) return;
+    snprintf(name, sizeof name, "%s", p->name);
+    if (sel_inherited()) {                           /* copy the shared one into this instance */
+        char repo[256], branch[128], pipe[256];
+        snprintf(repo, sizeof repo, "%s", p->repo);
+        snprintf(branch, sizeof branch, "%s", p->branch);
+        snprintf(pipe, sizeof pipe, "%s", p->pipeline);
+        if (stedit_add(&se, cur_file, name, repo, err, sizeof err) ||
+            (*branch && stedit_set(&se, cur_file, name, "branch", branch, err, sizeof err)) ||
+            (*pipe && stedit_set(&se, cur_file, name, "pipeline", pipe, err, sizeof err))) { say(1, "%s", err); return; }
+        select_project(cur_file, name);
+        char msg[160];
+        snprintf(msg, sizeof msg, "%s now has its own %s", file_short(cur_file), name);
+        say(0, "%s", msg);
+        return;
+    }
+    if (stedit_remove(&se, sel_pfile, name, err, sizeof err)) { say(1, "%s", err); return; }
+    select_project(-1, NULL);
+    say(0, "%s removed (Save writes it)", name);
+}
+
+static void save_station(void) {
+    char err[256], msg[160] = "";
+    if (!se_ok) return;
+    for (int i = 0; i < se.nfiles; i++)
+        if (stedit_dirty(&se, i)) {
+            size_t n = strlen(msg);
+            snprintf(msg + n, sizeof msg - n, "%s%s", n ? ", " : "saved ", file_short(i));
+        }
+    if (stedit_save(&se, err, sizeof err)) { say(1, "%s", err); return; }
+    size_t n = strlen(msg);
+    snprintf(msg + n, sizeof msg - n, ": hxcc reads it when it starts");
+    say(0, "%s", msg);
+    station_buttons();
+    station_dirty_all();
+}
+
+static void revert_station(void) {
+    char err[256];
+    if (!se_ok) return;
+    if (stedit_reload(&se, err, sizeof err)) { say(1, "%s", err); return; }
+    if (cur_file >= se.nfiles) cur_file = 0;
+    if (!sel_proj()) select_project(-1, NULL);
+    else fields_load();
+    say(0, "%s", "read again from disk");
+}
+
+static void draw_files(hxu_surface *s, hxu_canvas *c) {
+    hxu_rect b = hxu_bounds(s);
+    hxu_unit x = HXU_DP(12);
+    file_rn = 0;
+    if (!se_ok) return;
+    for (int i = 0; i < se.nfiles && i < 16; i++) {
+        char label[80];
+        snprintf(label, sizeof label, "%s%s", file_short(i), stedit_dirty(&se, i) ? " \xe2\x80\xa2" : "");
+        hxu_unit w = text_w(sans, HXU_DP(12), label, -1) + HXU_DP(20);
+        if (x + w > b.w - HXU_DP(8)) break;
+        hxu_rect r = { x, HXU_DP(2), w, b.h - HXU_DP(4) };
+        if (i == cur_file) hxu_fill(c, r, r.h / 2, ALPHA(ACCENT, 70));
+        else hxu_stroke(c, r, r.h / 2, HXU_DP(1), LINE);
+        text(c, sans, HXU_DP(12), r.x + HXU_DP(10), mid(sans, HXU_DP(12), r.y, r.h), label, 0, i == cur_file ? TEXT : DIM);
+        file_r[file_rn++] = r;
+        x += w + HXU_DP(6);
+    }
+}
+
+static int on_files(hxu_surface *s, hxu_event *e) {
+    if (e->phase != HXU_PHASE_TARGET || e->type != HXU_EV_POINTER_DOWN) return 0;
+    hxu_pointer *p = e->data;
+    for (int i = 0; i < file_rn; i++)
+        if (in(file_r[i], p->x, p->y) && i != cur_file) {
+            commit_focused();
+            hxu_focus(NULL);
+            cur_file = i;
+            scroll_proj = scroll_text = 0;
+            select_project(-1, NULL);
+        }
+    hxu_invalidate(s);
+    return 1;
+}
+
+static void draw_plist(hxu_surface *s, hxu_canvas *c) {
+    hxu_rect b = hxu_bounds(s);
+    if (!se_ok) {
+        text(c, sans, HXU_DP(13), HXU_DP(12), HXU_DP(20), "No station open.", 0, TEXT);
+        text(c, sans, HXU_DP(12), HXU_DP(12), HXU_DP(42), "Start the panel with --station DIR, or set HXCC_DIR.", b.w - HXU_DP(24), DIM);
+        text(c, sans, HXU_DP(12), HXU_DP(12), HXU_DP(62), se_why, b.w - HXU_DP(24), DIM);
+        return;
+    }
+    prows_order();
+    clamp_scroll(&scroll_proj, prow_n, rows_visible(s, 0));
+    scrollbar(c, b, 0, scroll_proj, prow_n, rows_visible(s, 0));
+    for (int r = scroll_proj; r < prow_n; r++) {
+        hxu_unit y = row_y(r, 0, scroll_proj);
+        if (y + ROW > b.h) break;
+        const se_project *p = &se.projects[prow_ix[r]];
+        draw_row_bg(c, b.w, y, p->file == sel_pfile && !strcmp(p->name, sel_pname), r == hover_proj);
+        hxu_unit base = mid(sans, HXU_DP(13), y, ROW), x = HXU_DP(14);
+        x += text(c, sans, HXU_DP(13), x, base, p->name, HXU_DP(120), prow_inh[r] ? DIM : TEXT) + HXU_DP(10);
+        hxu_unit right = b.w - HXU_DP(12);
+        if (prow_inh[r]) {
+            chip(c, (hxu_rect){ right - HXU_DP(56), y + HXU_DP(7), HXU_DP(56), ROW - HXU_DP(14) }, "shared", GRAY);
+            right -= HXU_DP(64);
+        } else if (cur_file > 0 && stedit_find(&se, 0, p->name) >= 0) {
+            chip(c, (hxu_rect){ right - HXU_DP(70), y + HXU_DP(7), HXU_DP(70), ROW - HXU_DP(14) }, "overrides", YELLOW);
+            right -= HXU_DP(78);
+        }
+        const char *url = strchr(p->repo, ' ');
+        if (right - x > HXU_DP(30))
+            text(c, sans, HXU_DP(11), x, mid(sans, HXU_DP(11), y, ROW), url ? url + 1 : p->repo, right - x - HXU_DP(4), DIM);
+    }
+    if (!prow_n) text(c, sans, HXU_DP(13), HXU_DP(12), HXU_DP(20), "No projects here yet: add one below.", 0, DIM);
+}
+
+static int on_plist(hxu_surface *s, hxu_event *e) {
+    if (e->phase != HXU_PHASE_TARGET) return 0;
+    hxu_pointer *p = e->data;
+    prows_order();
+    switch (e->type) {
+    case HXU_EV_WHEEL: return wheel(&scroll_proj, e, prow_n, rows_visible(s, 0));
+    case HXU_EV_POINTER_MOVE: case HXU_EV_LEAVE: {
+        int r = e->type == HXU_EV_LEAVE ? -1 : row_at(p->y, 0, scroll_proj, prow_n);
+        if (r != hover_proj) { hover_proj = r; hxu_invalidate(s); }
+        return 0;
+    }
+    case HXU_EV_POINTER_DOWN: {
+        commit_focused();
+        hxu_focus(NULL);
+        prows_order();                               /* a rename may have moved the rows */
+        int r = row_at(p->y, 0, scroll_proj, prow_n);
+        if (r >= 0) { char name[72]; snprintf(name, sizeof name, "%s", se.projects[prow_ix[r]].name);
+                      select_project(se.projects[prow_ix[r]].file, name); }
+        else select_project(-1, NULL);
+        return 1;
+    }
+    }
+    return 0;
+}
+
+static void draw_ftext(hxu_surface *s, hxu_canvas *c) {
+    hxu_rect b = hxu_bounds(s);
+    if (!se_ok) return;
+    hxu_font *f = mono ? mono : sans;
+    const char *t = se.files[cur_file].text;
+    int fit = (int)(b.h / LOGH), line = 0;
+    if (!*t) { text(c, sans, HXU_DP(12), HXU_DP(12), HXU_DP(20), "Empty: Save writes it.", 0, DIM); return; }
+    int total = 0;
+    for (const char *q = t; *q; q++) total += *q == '\n';
+    if (scroll_text > total - fit) scroll_text = total - fit;
+    if (scroll_text < 0) scroll_text = 0;
+    for (const char *q = t; *q && line < scroll_text + fit; line++) {
+        const char *eol = strchr(q, '\n');
+        int n = eol ? (int)(eol - q) : (int)strlen(q);
+        if (line >= scroll_text) {
+            char num[16], buf[300];
+            snprintf(num, sizeof num, "%d", line + 1);
+            snprintf(buf, sizeof buf, "%.*s", n, q);
+            hxu_unit base = (hxu_unit)(line - scroll_text + 1) * LOGH - HXU_DP(3);
+            text_right(c, f, HXU_DP(11), HXU_DP(36), base, num, ALPHA(DIM, 140));
+            const char *k = buf;
+            while (*k == ' ' || *k == '\t') k++;
+            hxu_color col = *k == '#' ? GRAY : *k == '[' ? ACCENT : TEXT;
+            text(c, f, HXU_DP(12), HXU_DP(46), base, buf, b.w - HXU_DP(56), col);
+        }
+        q = eol ? eol + 1 : q + n;
+    }
+}
+
+static int on_ftext(hxu_surface *s, hxu_event *e) {
+    if (e->phase != HXU_PHASE_TARGET || e->type != HXU_EV_WHEEL) return 0;
+    hxu_pointer *p = e->data;
+    scroll_text += p->wheel_y > 0 ? -3 : p->wheel_y < 0 ? 3 : 0;
+    if (scroll_text < 0) scroll_text = 0;
+    hxu_invalidate(s);
+    return 1;
+}
+
+static void draw_pcard(hxu_surface *s, hxu_canvas *c) {
+    char note[96] = "";
+    if (se_ok) {
+        int own = 0;
+        for (int i = 0; i < se.nprojects; i++) own += se.projects[i].file == cur_file;
+        if (own == 1) snprintf(note, sizeof note, "1 in %s", file_short(cur_file));
+        else snprintf(note, sizeof note, "%d in %s", own, file_short(cur_file));
+    }
+    card(c, s, "Projects", se_ok ? note : NULL);
+}
+
+static void draw_dcard(hxu_surface *s, hxu_canvas *c) {
+    hxu_rect b = hxu_bounds(s);
+    const se_project *p = sel_proj();
+    char note[96] = "";
+    if (p && sel_inherited()) snprintf(note, sizeof note, "from hxcc.station: shared, read-only here");
+    else if (p) snprintf(note, sizeof note, "in %s", se.files[sel_pfile].label);
+    card(c, s, "Project", p ? note : se_ok ? "pick one, or add one" : NULL);
+    for (int i = 0; i < 4; i++)
+        text(c, sans, HXU_DP(13), HXU_DP(16), mid(sans, HXU_DP(13), FY0 + (hxu_unit)i * FSTEP, FH), pfield_labels[i], 0,
+             p ? DIM : ALPHA(DIM, 120));
+    if (!se_ok) return;
+    hxu_unit y = FY0 + 4 * FSTEP + HXU_DP(4);         /* the check: as hxcc would read the station */
+    if (se.check[0]) {
+        hxu_fill_ellipse(c, (hxu_rect){ HXU_DP(16), y + HXU_DP(6), HXU_DP(8), HXU_DP(8) }, RED);
+        text(c, sans, HXU_DP(12), HXU_DP(32), y + HXU_DP(14), se.check, b.w - HXU_DP(48), RED);
+    } else {
+        hxu_fill_ellipse(c, (hxu_rect){ HXU_DP(16), y + HXU_DP(6), HXU_DP(8), HXU_DP(8) }, GREEN);
+        text(c, sans, HXU_DP(12), HXU_DP(32), y + HXU_DP(14),
+             se.nfiles > 1 ? "hxcc reads every instance of this station" : "hxcc reads this station", b.w - HXU_DP(48), GREEN);
+    }
+}
+
+static void draw_fcard(hxu_surface *s, hxu_canvas *c) {
+    if (!se_ok) { card(c, s, "File", NULL); return; }
+    const se_file *f = &se.files[cur_file];
+    card(c, s, f->label, stedit_dirty(&se, cur_file) ? "unsaved changes" : f->exists ? "as on disk" : "not written yet");
 }
 
 /* ---- the clock: pull the view, redraw what changed ------------------------------ */
@@ -805,6 +1259,19 @@ static int on_root(hxu_surface *s, hxu_event *e) {
         const hxcc_node *n = node_by_id(sel_node);
         char name[HXCC_NAME + 32] = "";
         int id = *(int *)e->data;
+        if (id >= B_PADD) {                          /* the Station page's */
+            commit_focused();
+            if (id != B_PADD) hxu_focus(NULL);
+            switch (id) {
+            case B_PADD: add_project(); break;
+            case B_PREMOVE: remove_or_override(); break;
+            case B_REVERT: revert_station(); break;
+            case B_SAVE: save_station(); break;
+            }
+            station_buttons();
+            station_dirty_all();
+            return 1;
+        }
         if (n) snprintf(name, sizeof name, "%s", n->name);
         switch (id) {
         case B_APPROVE: strcat(name, " enrolled"); send(HXCC_CMD_APPROVE, sel_node, 0, NULL, name); break;
@@ -842,10 +1309,13 @@ static void build(void) {
     const hxu_unit G = HXU_DP(12), TOP = HXU_DP(48), LEFT = HXU_DP(380);
 
     header = hxu_surface_new(R, &(hxu_surface_desc){ .name = "header", .anchor = HXU_STRETCH_H(0), .b = TOP,
-                                                     .draw = draw_header });
+                                                     .draw = draw_header, .on = on_header });
+    pg_root = hxu_surface_new(R, &(hxu_surface_desc){ .name = "root", .anchor = HXU_STRETCH, .t = TOP });
+    pg_station = hxu_surface_new(R, &(hxu_surface_desc){ .name = "station", .anchor = HXU_STRETCH, .t = TOP,
+                                                         .flags = HXU_HIDDEN });
 
     /* left: the tree, its buttons under it */
-    hxu_surface *tc = card_new(R, "treecard", draw_tree_card, (hxu_anchor){ 0, 0, 0, 65536 }, G, TOP + G, LEFT, -G);
+    hxu_surface *tc = card_new(pg_root, "treecard", draw_tree_card, (hxu_anchor){ 0, 0, 0, 65536 }, G, G, LEFT, -G);
     tree = list_new(tc, "tree", draw_tree, on_tree, HXU_DP(40), HXU_DP(-54));
     const char *names[4] = { "approve", "drain", "resume", "remove" }, *labels[4] = { "Approve", "Drain", "Resume", "Remove" };
     const int ids[4] = { B_APPROVE, B_DRAIN, B_RESUME, B_REMOVE };
@@ -860,18 +1330,44 @@ static void build(void) {
 
     /* right: schedules on top, jobs in the middle, the log at the bottom */
     const hxu_unit SCHED_H = HXU_DP(330), LOG_H = HXU_DP(170);
-    hxu_surface *sc = card_new(R, "schedcard", draw_sched_card, HXU_STRETCH_H(0), LEFT + G, TOP + G, -G, TOP + G + SCHED_H);
+    hxu_surface *sc = card_new(pg_root, "schedcard", draw_sched_card, HXU_STRETCH_H(0), LEFT + G, G, -G, G + SCHED_H);
     sched = list_new(sc, "sched", draw_sched, on_sched, HXU_DP(40), HXU_DP(-54));
-    field_s = hxu_surface_new(sc, &(hxu_surface_desc){ .name = "field", .anchor = { 0, 65536, 65536, 65536 },
-        .l = HXU_DP(12), .t = HXU_DP(-44), .r = HXU_DP(-140), .b = HXU_DP(-12), .draw = draw_field, .on = on_field,
-        .flags = HXU_FOCUSABLE });
+    field_s = field_new(sc, "field", &fld, (hxu_anchor){ 0, 65536, 65536, 65536 }, HXU_DP(12), HXU_DP(-44), HXU_DP(-140),
+                        HXU_DP(-12));
     make_button(sc, "add", "Add schedule", B_ADD, ACCENT, HXU_PIN(1, 1), HXU_DP(-128), HXU_DP(-44), HXU_DP(-12), HXU_DP(-12));
 
-    hxu_surface *jc = card_new(R, "jobscard", draw_jobs_card, HXU_STRETCH, LEFT + G, TOP + G + SCHED_H + G, -G, -(G + LOG_H + G));
+    hxu_surface *jc = card_new(pg_root, "jobscard", draw_jobs_card, HXU_STRETCH, LEFT + G, G + SCHED_H + G, -G, -(G + LOG_H + G));
     jobs = list_new(jc, "jobs", draw_jobs, on_jobs, HXU_DP(40), HXU_DP(-8));
 
-    hxu_surface *lc = card_new(R, "logcard", draw_log_card, HXU_STRETCH_H(1), LEFT + G, -(G + LOG_H), -G, -G);
+    hxu_surface *lc = card_new(pg_root, "logcard", draw_log_card, HXU_STRETCH_H(1), LEFT + G, -(G + LOG_H), -G, -G);
     logv = list_new(lc, "log", draw_log, NULL, HXU_DP(40), HXU_DP(-8));
+
+    /* the Station page: the projects on the left, the selected one and the file on the right */
+    const hxu_unit DH = HXU_DP(300);
+    hxu_surface *pc = card_new(pg_station, "pcard", draw_pcard, (hxu_anchor){ 0, 0, 0, 65536 }, G, G, LEFT, -G);
+    files_s = hxu_surface_new(pc, &(hxu_surface_desc){ .name = "files", .anchor = HXU_STRETCH_H(0), .l = HXU_DP(4),
+                                                       .t = HXU_DP(40), .r = HXU_DP(-4), .b = HXU_DP(70),
+                                                       .draw = draw_files, .on = on_files });
+    plist = list_new(pc, "plist", draw_plist, on_plist, HXU_DP(78), HXU_DP(-54));
+    fnew_s = field_new(pc, "fnew", &f_new, (hxu_anchor){ 0, 65536, 65536, 65536 }, HXU_DP(12), HXU_DP(-44), HXU_DP(-100),
+                       HXU_DP(-12));
+    b_padd = make_button(pc, "padd", "Add", B_PADD, ACCENT, HXU_PIN(1, 1), HXU_DP(-88), HXU_DP(-44), HXU_DP(-12), HXU_DP(-12));
+
+    hxu_surface *dc = card_new(pg_station, "dcard", draw_dcard, HXU_STRETCH_H(0), LEFT + G, G, -G, G + DH);
+    static const char *fnames[4] = { "name", "repo", "branch", "pipeline" };
+    for (int i = 0; i < 4; i++)
+        f_s[i] = field_new(dc, fnames[i], pfields[i], HXU_STRETCH_H(0), HXU_DP(120), FY0 + (hxu_unit)i * FSTEP, HXU_DP(-16),
+                           FY0 + (hxu_unit)i * FSTEP + FH);
+    b_premove = make_button(dc, "premove", "Remove", B_PREMOVE, RED, HXU_PIN(0, 1), HXU_DP(16), HXU_DP(-44), HXU_DP(146),
+                            HXU_DP(-12));
+    b_revert = make_button(dc, "revert", "Revert", B_REVERT, YELLOW, HXU_PIN(1, 1), HXU_DP(-232), HXU_DP(-44), HXU_DP(-124),
+                           HXU_DP(-12));
+    b_save = make_button(dc, "save", "Save", B_SAVE, GREEN, HXU_PIN(1, 1), HXU_DP(-112), HXU_DP(-44), HXU_DP(-16),
+                         HXU_DP(-12));
+
+    hxu_surface *fc = card_new(pg_station, "fcard", draw_fcard, HXU_STRETCH, LEFT + G, G + DH + G, -G, -G);
+    ftext = list_new(fc, "ftext", draw_ftext, on_ftext, HXU_DP(40), HXU_DP(-8));
+    select_project(-1, NULL);
     refresh_actions();
 }
 
@@ -879,7 +1375,10 @@ static void build(void) {
  *   /treecard/tree#node.NAME       a node's row
  *   /schedcard/sched#toggle.N      the Nth schedule's switch (also run.N, delete.N)
  *   /schedcard/sched#run.PROJECT   the first schedule of PROJECT's Run now
- *   /jobscard/jobs#cancel.PROJECT  the Cancel of PROJECT's newest live job (also job.PROJECT) */
+ *   /jobscard/jobs#cancel.PROJECT  the Cancel of PROJECT's newest live job (also job.PROJECT)
+ *   (those under /root); /header#tab.root and tab.station, the pages
+ *   /station/pcard/plist#project.NAME   a project's row (the file shown)
+ *   /station/pcard/files#file.N         the Nth file: 0 hxcc.station, then the instances */
 static int spot(hxu_surface *s, const char *name, hxu_rect *r, void *ctx) {
     (void)ctx;
     const char *dot = strchr(name, '.');
@@ -887,6 +1386,28 @@ static int spot(hxu_surface *s, const char *name, hxu_rect *r, void *ctx) {
     const char *arg = dot + 1;
     size_t kn = (size_t)(dot - name);
     hxu_unit w = hxu_bounds(s).w;
+    if (s == header && kn == 3 && !strncmp(name, "tab", 3)) {
+        int i = !strcmp(arg, "root") ? 0 : !strcmp(arg, "station") ? 1 : -1;
+        if (i < 0 || !tab_r[i].w) return -1;
+        *r = tab_r[i];
+        return 0;
+    }
+    if (s == files_s && kn == 4 && !strncmp(name, "file", 4)) {
+        int i = atoi(arg);
+        if (i < 0 || i >= file_rn) return -1;
+        *r = file_r[i];
+        return 0;
+    }
+    if (s == plist && kn == 7 && !strncmp(name, "project", 7)) {
+        prows_order();
+        for (int i = 0; i < prow_n; i++)
+            if (!strcmp(se.projects[prow_ix[i]].name, arg)) {
+                if (i < scroll_proj || i >= scroll_proj + rows_visible(s, 0)) scroll_proj = i;
+                *r = (hxu_rect){ 0, row_y(i, 0, scroll_proj), w, ROW };
+                return 0;
+            }
+        return -1;
+    }
     if (s == tree && kn == 4 && !strncmp(name, "node", 4)) {
         tree_order();
         for (int i = 0; i < tree_n; i++)
@@ -972,34 +1493,140 @@ static void script_text(char *out, size_t n, int frame, const char *s) {
     }
 }
 
+/* ---- the Station page's self-test: a station folder of its own ------------------- */
+static const char selftest_shared[] =
+    "# hxcc.station: the self-test's station\n"
+    "[station]\n"
+    "name  = selftest\n"
+    "slots = 2\n"
+    "\n"
+    "# the operating system\n"
+    "[project os]\n"
+    "repo   = git https://example.com/os.git    # the main one\n"
+    "branch = main\n"
+    "\n"
+    "[project hxci]\n"
+    "repo = git https://example.com/hxci.git\n"
+    "\n"
+    "# going away\n"
+    "[project lib]\n"
+    "repo = git https://example.com/lib.git\n";
+static const char selftest_inst[] =
+    "[station]\n"
+    "name   = win02-a\n"
+    "labels = windows msys2\n";
+
+/* writes the folder (dir/hxcc.station, dir/instances/win02-a/hxcc.station) */
+static int selftest_station_make(const char *dir) {
+    char *inst = hx_path_join(dir, "instances/win02-a"), *a = hx_path_join(dir, "hxcc.station"),
+         *b = hx_path_join(inst, "hxcc.station");
+    plat_rmtree(dir);
+    int rc = plat_mkdirs(inst) || hx_write_file(a, selftest_shared) || hx_write_file(b, selftest_inst);
+    free(inst); free(a); free(b);
+    return rc ? -1 : 0;
+}
+
+/* lines that clear the field (End, then backspace) and type s, Enter last */
+static void script_retype(char *out, size_t n, int frame, int clear, const char *s, int enter) {
+    size_t len = strlen(out);
+    snprintf(out + len, n - len, "%d key down %u 0 0 0\n", frame, (unsigned)HXU_KEY_END);
+    for (int i = 0; i < clear; i++) { len = strlen(out); snprintf(out + len, n - len, "%d key down 8 0 0 0\n", frame); }
+    script_text(out, n, frame + 1, s);
+    if (enter) { len = strlen(out); snprintf(out + len, n - len, "%d key down 13 0 0 0\n", frame + 2); }
+}
+
+static void script_click(char *out, size_t n, int frame, const char *path) {
+    size_t len = strlen(out);
+    snprintf(out + len, n - len, "%d down %s 0.5 0.5 1\n%d up %s 0.5 0.5 1\n", frame, path, frame + 1, path);
+}
+
+static int selftest_station(void) {
+    static char script[16384];
+    if (!se_ok) { printf("FAIL station open (%s)\n", se_why); return 1; }
+    snprintf(script, sizeof script, "# hxui 2\n");
+    script_click(script, sizeof script, 2, "/header#tab.station");
+    script_click(script, sizeof script, 4, "/station/pcard/plist#project.os");
+    script_click(script, sizeof script, 6, "/station/dcard/branch");      /* main -> release */
+    script_retype(script, sizeof script, 8, 8, "release", 1);
+    script_click(script, sizeof script, 12, "/station/dcard/name");       /* os -> kernel */
+    script_retype(script, sizeof script, 14, 8, "kernel", 1);
+    script_click(script, sizeof script, 18, "/station/pcard/plist#project.lib");
+    script_click(script, sizeof script, 20, "/station/dcard/premove");    /* lib goes */
+    script_click(script, sizeof script, 22, "/station/pcard/fnew");       /* a new project */
+    script_text(script, sizeof script, 24, "tools");
+    script_click(script, sizeof script, 26, "/station/pcard/padd");       /* its repository field takes the focus */
+    script_text(script, sizeof script, 29, "https://example.com/tools.git");
+    size_t len = strlen(script);
+    snprintf(script + len, sizeof script - len, "30 key down 13 0 0 0\n");
+    script_click(script, sizeof script, 32, "/station/pcard/files#file.1");   /* the instance */
+    script_click(script, sizeof script, 34, "/station/pcard/plist#project.hxci");  /* shared: read-only here */
+    script_click(script, sizeof script, 36, "/station/dcard/premove");    /* "Override here" */
+    script_click(script, sizeof script, 38, "/station/dcard/branch");
+    script_text(script, sizeof script, 40, "dev");                        /* no Enter: Save takes it */
+    script_click(script, sizeof script, 42, "/station/dcard/save");
+    int bad = hxu_replay(ui, script);
+    for (int i = 0; i < 120 && hxu_replaying(ui); i++) run_frames(1, 100);
+    run_frames(10, 100);
+
+    char *shared = hx_read_file(se.files[0].path, NULL), *inst = se.nfiles > 1 ? hx_read_file(se.files[1].path, NULL) : NULL;
+    station st;
+    char err[256] = "";
+    int loads = station_load(se.dir, "win02-a", &st, err, sizeof err) == 0;
+    const st_project *tools = loads ? station_project(&st, "tools") : NULL, *hx = loads ? station_project(&st, "hxci") : NULL;
+    struct { const char *what; int ok; } checks[] = {
+        { "station: script parsed", bad == 0 },
+        { "station: every spot found", hxu_replay_missed(ui) == 0 },
+        { "station: the Station page shown", page == 1 },
+        { "station: saved, nothing left unsaved", !stedit_dirty(&se, -1) },
+        { "station: os renamed kernel, on release, comments kept",
+          shared && strstr(shared, "# the operating system\n[project kernel]\n"
+                                   "repo   = git https://example.com/os.git    # the main one\nbranch = release\n") },
+        { "station: lib removed with its comment", shared && !strstr(shared, "lib") && !strstr(shared, "going away") },
+        { "station: tools added", shared && strstr(shared, "[project tools]\nrepo = git https://example.com/tools.git\n") },
+        { "station: hxci overridden in win02-a, on dev",
+          inst && strstr(inst, "[project hxci]\nrepo = git https://example.com/hxci.git\nbranch = dev\n") },
+        { "station: hxcc reads win02-a", loads && tools && hx && hx->branch && !strcmp(hx->branch, "dev") },
+    };
+    if (!loads) printf("     %s\n", err);
+    if (loads) station_free(&st);
+    free(shared);
+    free(inst);
+    int fails = 0;
+    for (size_t i = 0; i < sizeof checks / sizeof checks[0]; i++) {
+        printf("%s %s\n", checks[i].ok ? "ok  " : "FAIL", checks[i].what);
+        fails += !checks[i].ok;
+    }
+    return fails;
+}
+
 static int selftest(const char *shot) {
     static char script[8192];
     snprintf(script, sizeof script,
              "# hxui 2\n"
-             "2 down /treecard/tree#node.linux03 0.5 0.5 1\n"     /* the machine that asked to enroll */
-             "3 up /treecard/tree#node.linux03 0.5 0.5 1\n"
-             "5 down /treecard/approve 0.5 0.5 1\n"
-             "6 up /treecard/approve 0.5 0.5 1\n"
-             "8 down /treecard/tree#node.win02-b 0.5 0.5 1\n"     /* drain one of win02's two instances */
-             "9 up /treecard/tree#node.win02-b 0.5 0.5 1\n"
-             "11 down /treecard/drain 0.5 0.5 1\n"
-             "12 up /treecard/drain 0.5 0.5 1\n"
-             "14 down /schedcard/sched#run.hxide 0.5 0.5 1\n"     /* run hxide now... */
-             "15 up /schedcard/sched#run.hxide 0.5 0.5 1\n"
-             "17 down /jobscard/jobs#cancel.hxide 0.5 0.5 1\n"    /* ...and think better of one stage */
-             "18 up /jobscard/jobs#cancel.hxide 0.5 0.5 1\n"
-             "20 down /schedcard/sched#toggle.1 0.5 0.5 1\n"      /* microgarbage's nightly off */
-             "21 up /schedcard/sched#toggle.1 0.5 0.5 1\n"
-             "23 down /schedcard/field 0.5 0.5 1\n"
-             "24 up /schedcard/field 0.5 0.5 1\n");
+             "2 down /root/treecard/tree#node.linux03 0.5 0.5 1\n"     /* the machine that asked to enroll */
+             "3 up /root/treecard/tree#node.linux03 0.5 0.5 1\n"
+             "5 down /root/treecard/approve 0.5 0.5 1\n"
+             "6 up /root/treecard/approve 0.5 0.5 1\n"
+             "8 down /root/treecard/tree#node.win02-b 0.5 0.5 1\n"     /* drain one of win02's two instances */
+             "9 up /root/treecard/tree#node.win02-b 0.5 0.5 1\n"
+             "11 down /root/treecard/drain 0.5 0.5 1\n"
+             "12 up /root/treecard/drain 0.5 0.5 1\n"
+             "14 down /root/schedcard/sched#run.hxide 0.5 0.5 1\n"     /* run hxide now... */
+             "15 up /root/schedcard/sched#run.hxide 0.5 0.5 1\n"
+             "17 down /root/jobscard/jobs#cancel.hxide 0.5 0.5 1\n"    /* ...and think better of one stage */
+             "18 up /root/jobscard/jobs#cancel.hxide 0.5 0.5 1\n"
+             "20 down /root/schedcard/sched#toggle.1 0.5 0.5 1\n"      /* microgarbage's nightly off */
+             "21 up /root/schedcard/sched#toggle.1 0.5 0.5 1\n"
+             "23 down /root/schedcard/field 0.5 0.5 1\n"
+             "24 up /root/schedcard/field 0.5 0.5 1\n");
     script_text(script, sizeof script, 26, "hxql nightly 03:30");
     size_t len = strlen(script);
     snprintf(script + len, sizeof script - len,
              "28 key down 13 0 0 0\n"                              /* Enter adds it */
-             "30 down /treecard/tree#node.ci-root 0.5 0.5 1\n"     /* the root: nothing to remove */
-             "31 up /treecard/tree#node.ci-root 0.5 0.5 1\n"
-             "33 down /treecard/remove 0.5 0.5 1\n"                /* grayed: no click */
-             "34 up /treecard/remove 0.5 0.5 1\n");
+             "30 down /root/treecard/tree#node.ci-root 0.5 0.5 1\n"     /* the root: nothing to remove */
+             "31 up /root/treecard/tree#node.ci-root 0.5 0.5 1\n"
+             "33 down /root/treecard/remove 0.5 0.5 1\n"                /* grayed: no click */
+             "34 up /root/treecard/remove 0.5 0.5 1\n");
     int nsched = V()->nsched;
     int bad = hxu_replay(ui, script);
     for (int i = 0; i < 120 && hxu_replaying(ui); i++) run_frames(1, 100);
@@ -1036,13 +1663,32 @@ static int selftest(const char *shot) {
         printf("%s %s\n", checks[i].ok ? "ok  " : "FAIL", checks[i].what);
         fails += !checks[i].ok;
     }
+    fails += selftest_station();
     printf("selftest: %s\n", fails ? "FAILED" : "ok");
     if (shot) write_shot(shot);
     return fails != 0;
 }
 
 int main(int argc, char **argv) {
-    int shot = argc > 2 && !strcmp(argv[1], "--shot"), test = argc > 1 && !strcmp(argv[1], "--selftest");
+    const char *shot_path = NULL, *test_shot = NULL, *station_dir = getenv("HXCC_DIR");
+    int test = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot_path = argv[++i];
+        else if (!strcmp(argv[i], "--selftest")) { test = 1; if (i + 1 < argc && argv[i + 1][0] != '-') test_shot = argv[++i]; }
+        else if (!strcmp(argv[i], "--station") && i + 1 < argc) station_dir = argv[++i];
+        else { fprintf(stderr, "usage: panel [--station DIR] [--shot out.ppm | --selftest [out.ppm]]\n"); return 2; }
+    }
+    int shot = shot_path != NULL;
+    char *test_dir = NULL;
+    if (test) {                                      /* a station folder of its own, beside the screenshot or the panel */
+        char *parent = hx_path_parent(test_shot ? test_shot : argv[0]);
+        test_dir = hx_path_join(*parent ? parent : ".", "selftest-station");
+        free(parent);
+        if (selftest_station_make(test_dir)) { fprintf(stderr, "cannot write %s\n", test_dir); return 1; }
+        station_dir = test_dir;
+    }
+    if (station_dir && *station_dir) se_ok = stedit_open(&se, station_dir, se_why, sizeof se_why) == 0;
+    else snprintf(se_why, sizeof se_why, "%s", "");
     /* tests start at a fixed time so the simulation is the same every run */
     int64_t now = shot || test ? (int64_t)1798120800 * 1000 /* 2026-12-24 14:00 UTC */ : (int64_t)time(NULL) * 1000;
     link_ = hxcc_sim_open(42, now);
@@ -1064,8 +1710,8 @@ int main(int argc, char **argv) {
     if (shot || test) {
         fake_mono = 0;
         run_frames(4, 100);
-        if (shot) code = write_shot(argv[2]) ? 1 : 0;
-        else code = selftest(argc > 2 ? argv[2] : NULL);
+        if (shot) code = write_shot(shot_path) ? 1 : 0;
+        else code = selftest(test_shot);
     } else {
         tick();
         hxu_wake_at(ui, hxu_time_us(ui) + 250000);
@@ -1073,5 +1719,7 @@ int main(int argc, char **argv) {
     }
     hxu_close(ui);
     link_->close(link_);
+    if (se_ok) stedit_close(&se);
+    free(test_dir);
     return code;
 }

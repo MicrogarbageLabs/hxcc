@@ -23,6 +23,7 @@
 #include "node.h"
 #include "plat.h"
 #include "station.h"
+#include "stedit.h"
 #include "util.h"
 #include "vcs.h"
 
@@ -295,6 +296,164 @@ HXTEST(station_errors)
     HXCHECK(strstr(err, "svn is not supported yet") != NULL);
     test_write_(pdir, "hxcc.station", "[station]\nslots = 0\n");
     HXCHECK_EQ_INT(station_load(pdir, NULL, &st, err, sizeof err), -1);
+    free(pdir);
+}
+
+/* -- editing text and stations (the panel's Station page) -------------- */
+
+static const char edit_text_[] =
+    "# the build farm\n"
+    "[station]\n"
+    "name = root\n"
+    "\n"
+    "# the operating system\n"
+    "[project os]\n"
+    "repo   = git https://example.com/os.git   # the main one\n"
+    "branch = main\n"
+    "\n"
+    "# runs the tests\n"
+    "[project hxci]\n"
+    "repo = git https://example.com/hxci.git\n";
+
+HXTEST(conf_text_edits)
+{
+    char *t;
+    char *u;
+
+    /* A value changes in place: its spacing and comment stay. */
+    t = conf_text_set(edit_text_, "project", "os", "repo",
+                      "git https://example.com/os2.git");
+    HXCHECK(strstr(t, "repo   = git https://example.com/os2.git  # the main one\n") != NULL);
+    HXCHECK(strstr(t, "# the build farm\n") == t);
+    free(t);
+    /* A value too long for the comment's column keeps one space. */
+    t = conf_text_set(edit_text_, "project", "os", "repo",
+                      "git https://example.com/a/much/longer/address.git");
+    HXCHECK(strstr(t, "address.git # the main one\n") != NULL);
+    free(t);
+    /* A new key goes after the section's last setting, before the blank
+     * line and the comment that lead into the next section. */
+    t = conf_text_set(edit_text_, "project", "os", "pipeline", "file:os.hxcc");
+    HXCHECK(strstr(t, "branch = main\npipeline = file:os.hxcc\n\n# runs the tests\n") != NULL);
+    free(t);
+    /* "" takes a key out. */
+    t = conf_text_set(edit_text_, "project", "os", "branch", "");
+    HXCHECK(strstr(t, "branch") == NULL);
+    HXCHECK(strstr(t, "# the main one\n\n# runs the tests\n") != NULL);
+    free(t);
+    /* A section that isn't there goes at the end. */
+    t = conf_text_set(edit_text_, "project", "hxui", "repo", "git https://x/hxui.git");
+    HXCHECK(strstr(t, "hxci.git\n\n[project hxui]\nrepo = git https://x/hxui.git\n") != NULL);
+    HXCHECK(conf_text_has(t, "project", "hxui"));
+    free(t);
+    /* Renaming keeps the header's comment. */
+    t = conf_text_set("[project a]  # mine\nrepo = git x\n", "project", "a", "branch", "dev");
+    u = conf_text_rename(t, "project", "a", "b");
+    HXCHECK_EQ_STR(u, "[project b]  # mine\nrepo = git x\nbranch = dev\n");
+    free(u);
+    free(t);
+    /* Dropping a section takes its own comment, leaves the next one's. */
+    t = conf_text_drop(edit_text_, "project", "os");
+    HXCHECK_EQ_STR(t, "# the build farm\n[station]\nname = root\n\n"
+                      "# runs the tests\n[project hxci]\n"
+                      "repo = git https://example.com/hxci.git\n");
+    free(t);
+    t = conf_text_drop(edit_text_, "project", "hxci");
+    HXCHECK(strstr(t, "runs the tests") == NULL);
+    HXCHECK(strstr(t, "branch = main\n") != NULL);
+    HXCHECK(t[strlen(t) - 2] != '\n');   /* no blank line left at the end */
+    free(t);
+    /* Unknown sections: the text as it was. */
+    t = conf_text_drop(edit_text_, "project", "nope");
+    HXCHECK_EQ_STR(t, edit_text_);
+    free(t);
+    HXCHECK(!conf_text_has(edit_text_, "project", "nope"));
+    /* Every edit still parses. */
+    {
+        conf cf;
+        char err[256];
+
+        t = conf_text_set(edit_text_, NULL, NULL, "top", "1");
+        HXCHECK_EQ_INT(conf_parse(t, "t", &cf, err, sizeof err), 0);
+        HXCHECK_EQ_STR(conf_get(&cf.secs[0], "top"), "1");
+        conf_free(&cf);
+        free(t);
+    }
+}
+
+HXTEST(stedit_projects)
+{
+    char *pdir = test_path_(NULL);
+    char err[512];
+    char *text;
+    stedit se;
+    station st;
+
+    test_write_(pdir, "hxcc.station", edit_text_);
+    test_write_(pdir, "instances/win02-a/hxcc.station",
+                "[station]\nname = win02-a\n");
+    HXREQUIRE_EQ_INT(stedit_open(&se, pdir, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(se.nfiles, 2);
+    HXCHECK_EQ_STR(se.files[1].label, "instances/win02-a");
+    HXREQUIRE_EQ_INT(se.nprojects, 2);
+    HXCHECK_EQ_STR(se.projects[0].name, "os");
+    HXCHECK_EQ_STR(se.projects[0].branch, "main");
+    HXCHECK_EQ_STR(se.projects[1].pipeline, "");
+    HXCHECK_EQ_STR(se.check, "");
+    HXCHECK(!stedit_dirty(&se, -1));
+
+    /* Edits: values, a rename, a new project, one removed. */
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "os", "branch", "  release  ", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.projects[stedit_find(&se, 0, "os")].branch, "release");
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "os", "name", "kernel", err, sizeof err), 0);
+    HXCHECK(stedit_find(&se, 0, "os") < 0);
+    HXCHECK(stedit_find(&se, 0, "kernel") >= 0);
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "name", "hxci", err, sizeof err), -1);
+    HXCHECK(strstr(err, "already has a project hxci") != NULL);
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "name", "two words", err, sizeof err), -1);
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "branch", "a # b", err, sizeof err), -1);
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "slots", "2", err, sizeof err), -1);
+
+    /* A new project in the instance: incomplete until its address is in. */
+    HXCHECK_EQ_INT(stedit_add(&se, 1, "tools", "", err, sizeof err), 0);
+    HXCHECK(strstr(se.check, "repo = <vcs> <url>") != NULL);
+    HXCHECK_EQ_INT(stedit_save(&se, err, sizeof err), -1);
+    HXCHECK(strstr(err, "not saved") != NULL);
+    HXCHECK_EQ_INT(stedit_set(&se, 1, "tools", "repo", "svn https://x/tools", err, sizeof err), 0);
+    HXCHECK(strstr(se.check, "svn is not supported yet") != NULL);
+    HXCHECK_EQ_INT(stedit_set(&se, 1, "tools", "repo", "git https://x/tools.git", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.check, "");
+    HXCHECK_EQ_INT(stedit_remove(&se, 0, "hxci", err, sizeof err), 0);
+    HXCHECK_EQ_INT(stedit_remove(&se, 0, "hxci", err, sizeof err), -1);
+    HXCHECK(stedit_dirty(&se, 0) && stedit_dirty(&se, 1));
+
+    /* Saved: the files read as the node reads them, comments kept. */
+    HXREQUIRE_EQ_INT(stedit_save(&se, err, sizeof err), 0);
+    HXCHECK(!stedit_dirty(&se, -1));
+    text = hx_read_file(se.files[0].path, NULL);
+    HXREQUIRE(text != NULL);
+    HXCHECK_EQ_STR(text, "# the build farm\n[station]\nname = root\n\n"
+                         "# the operating system\n[project kernel]\n"
+                         "repo   = git https://example.com/os.git   # the main one\n"
+                         "branch = release\n");
+    free(text);
+    HXREQUIRE_EQ_INT(station_load(pdir, "win02-a", &st, err, sizeof err), 0);
+    HXCHECK_EQ_INT(st.nprojects, 2);
+    HXCHECK(station_project(&st, "tools") != NULL);
+    HXCHECK(station_project(&st, "kernel") != NULL);
+    station_free(&st);
+
+    /* A file changed by someone else is not written over. */
+    HXCHECK_EQ_INT(stedit_set(&se, 0, "kernel", "branch", "main", err, sizeof err), 0);
+    test_write_(pdir, "hxcc.station", "# hand edited\n[project x]\nrepo = git y\n");
+    HXCHECK_EQ_INT(stedit_save(&se, err, sizeof err), -1);
+    HXCHECK(strstr(err, "changed on disk") != NULL);
+    HXREQUIRE_EQ_INT(stedit_reload(&se, err, sizeof err), 0);
+    HXCHECK(stedit_find(&se, 0, "x") >= 0);
+    HXCHECK(!stedit_dirty(&se, -1));
+    stedit_close(&se);
+
+    HXCHECK_EQ_INT(stedit_open(&se, "/no/such/folder", err, sizeof err), -1);
     free(pdir);
 }
 

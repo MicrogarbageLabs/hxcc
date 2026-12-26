@@ -74,6 +74,11 @@ typedef struct station
  */
 int station_load(const char *dir, const char *instance, station *pst,
                  char *err, size_t errsize);
+/* The same from the files' text (shared_text NULL: no hxcc.station; the
+ * paths are only for messages and file: pipelines). */
+int station_load_text(const char *dir, const char *instance,
+                      const char *shared_text, const char *inst_text,
+                      station *pst, char *err, size_t errsize);
 void station_free(station *pst);
 const st_project *station_project(const station *pst, const char *name);
 int station_has_labels(const station *pst, const hx_vec *pwanted);

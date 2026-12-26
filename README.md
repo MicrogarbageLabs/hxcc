@@ -68,20 +68,27 @@ hxcc                       # serve: poll, queue and run until Ctrl+C
 hxcc history               # the last jobs
 ```
 
-**The command panel** runs against a simulated root: a made-up tree of
-relays and agents, commits arriving, jobs passing and failing.
+**The command panel** has two pages. Root runs against a simulated root:
+a made-up tree of relays and agents, commits arriving, jobs passing and
+failing. Station edits a real station folder on this machine: the
+projects of `hxcc.station` and of each instance (add, rename, remove, a
+shared project overridden for one instance), keeping the files' comments,
+checked as hxcc reads them before Save writes them.
 
 ```
-make            # build/panel on X11 (needs ../hxui), after its self-test
-make test       # the self-test, offscreen
-make win        # build/panel.exe (MinGW-w64)
+make                         # build/panel on X11 (needs ../hxui), after its self-test
+make test                    # the self-test, offscreen
+make win                     # build/panel.exe (MinGW-w64)
+build/panel --station DIR    # the Station page edits DIR (else HXCC_DIR)
 ```
 
 ## Parts
 
 - `src/`: the `hxcc` daemon, C99 with a small Windows/POSIX layer from
   hxci. No UI. `station.c` (hxcc.station and `.hxcc`), `vcs.c` (git
-  mirrors), `node.c` (the queue and the jobs), `main.c`. Also `client.h`,
+  mirrors), `node.c` (the queue and the jobs), `main.c`; `conf.c` reads
+  the hx syntax and edits it in place, `stedit.c` edits a station's
+  projects for the panel. Also `client.h`,
   what a client sees and sends, and `sim.c`, a simulated root behind it.
 - `panel/`: the command panel, on
   [hxui](https://github.com/MicrogarbageLabs/hxui).

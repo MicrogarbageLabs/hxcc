@@ -19,7 +19,7 @@ case "$(uname -s)" in
 esac
 OUT=${OUT:-$root/build/$def}
 flags="-std=c99 -Wall -Wextra -Wpedantic -Werror -g -Isrc"
-core="src/node.c src/station.c src/conf.c src/vcs.c src/util.c src/json.c src/glob.c $plat"
+core="src/node.c src/station.c src/stedit.c src/conf.c src/vcs.c src/util.c src/json.c src/glob.c $plat"
 
 mkdir -p "$OUT"
 cd "$root"

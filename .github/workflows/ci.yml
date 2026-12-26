@@ -78,8 +78,8 @@ jobs:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         run: |
-          make -B build/panel_headless CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
-          build/panel_headless --selftest
+          make B=build/san-panel build/san-panel/panel_headless CFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined"
+          build/san-panel/panel_headless --selftest
       - name: X11 build (gcc, clang)
         working-directory: hxcc
         run: |

@@ -143,9 +143,11 @@ has one format for hand-written project files. (hxci.toml stays TOML.)
   stays whole. **Decided:** hxide made the same change (commit `4dfbedd`),
   so the family keeps one rule.
 
-The parser comes from hxide's `src/proj.c`, which already reads and sets
-one key while keeping spacing and comments, which is what the command
-panel needs to edit a station without losing its comments.
+`src/conf.c` reads it, and edits it in place the way hxide's
+`proj_text_set` does: one key or one section changed, the file's spacing
+and comments kept (`conf_text_set`, `conf_text_rename`, `conf_text_drop`).
+That is how the command panel edits a station without losing its
+comments.
 
 ### 5.2 Who owns what
 
@@ -579,8 +581,23 @@ for an offline lab) could replace curl later without touching the rest.
   send them) and commands. `hxcc_sim_open` fills the view in-process;
   the protocol of §9 will fill the same view, and the panel won't change.
   `make test` runs its self-test offscreen: a replayed script that
-  clicks through every command and checks the result. Not yet: history
-  beyond the jobs held, reports, editing station files.
+  clicks through every command and checks the result.
+
+  **Built, the Station page** (`src/stedit.c`): a station folder on this
+  machine (`--station DIR`, else `HXCC_DIR`), its `hxcc.station` and each
+  `instances/<name>/hxcc.station` as tabs. A file's projects are listed
+  with, for an instance, the shared ones it gets as they are; a project's
+  name, repository, branch and pipeline are edited in place (a rename
+  renames its section), a project is added or removed, and a shared one
+  is copied into an instance to override it there. Each change is checked
+  as hxcc reads the station, the shared file under each instance
+  (`station_load_text`), and the panel shows why it wouldn't read. Save
+  writes the changed files (a temporary file renamed over each), and
+  refuses while the check fails or when a file changed on disk since it
+  was read. The node reads its station when it starts, so a change
+  applies at its next start. Not yet: the `[station]` keys, `people`,
+  the stations of other nodes (through the root, once §9 is built),
+  history beyond the jobs held, reports.
 - **CLI** (`hxcc status`, `hxcc run <project>`, `hxcc log <job>`,
   `hxcc enroll`, `hxcc join`): the same over a terminal.
 - **Shame board** (hxui, full screen): the current wall of shame with
