@@ -71,8 +71,9 @@ hxcc history               # the last jobs
 **The command panel** has two pages. Root runs against a simulated root:
 a made-up tree of relays and agents, commits arriving, jobs passing and
 failing. Nodes edits the node files in an hxcc folder on this machine: the
-projects of `hxcc.node` and of each node (add, rename, remove, a
-shared project overridden for one node), keeping the files' comments,
+settings (slots, labels and so on) and projects of `hxcc.node` and of
+each node (add, rename, remove, a shared project overridden for one
+node), keeping the files' comments,
 checked as hxcc reads them before Save writes them.
 
 ```
@@ -87,8 +88,8 @@ build/panel --dir DIR        # the Nodes page edits DIR (else HXCC_DIR)
 - `src/`: the `hxcc` daemon, C99 with a small Windows/POSIX layer from
   hxci. No UI. `nodeconf.c` (hxcc.node and `.hxcc`), `vcs.c` (git
   mirrors), `node.c` (the queue and the jobs), `main.c`; `conf.c` reads
-  the hx syntax and edits it in place, `nfedit.c` edits the node files'
-  projects for the panel. Also `client.h`,
+  the hx syntax and edits it in place, `nfedit.c` edits the node files
+  for the panel. Also `client.h`,
   what a client sees and sends, and `sim.c`, a simulated root behind it.
 - `panel/`: the command panel, on
   [hxui](https://github.com/MicrogarbageLabs/hxui).

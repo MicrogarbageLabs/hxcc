@@ -16,8 +16,8 @@
  *  For now the root is simulated (src/sim.c), and the header says so.
  *
  *  The Nodes page edits an hxcc folder on this machine (src/nfedit.h):
- *  the projects of hxcc.node and of each nodes/<name>/hxcc.node,
- *  one key at a time, keeping the files' spacing and comments. Every change
+ *  the settings and projects of hxcc.node and of each
+ *  nodes/<name>/hxcc.node, one key at a time, keeping the files' spacing and comments. Every change
  *  is checked the way hxcc reads the node files; Save writes the files.
  *
  *    panel [--dir DIR]           the window (DIR: else HXCC_DIR)
@@ -73,7 +73,7 @@ static hxu_surface *header, *tree, *sched, *jobs, *logv, *field_s;
 static hxu_surface *b_approve, *b_drain, *b_resume, *b_remove;
 
 static hxu_surface *pg_root, *pg_nodes;   /* the pages: one shown at a time */
-static int page;                             /* 0 the root, 1 the nodeconf */
+static int page;                             /* 0 the root, 1 the nodes */
 static nfedit nf;                            /* the Nodes page's folder */
 static int nf_ok;                            /* one is open */
 static hxu_rect tab_r[2];
@@ -758,12 +758,12 @@ static void refresh_actions(void) {
 }
 
 /* ---- text fields ---------------------------------------------------------------- */
-enum { F_SCHED = 1, F_NAME, F_REPO, F_BRANCH, F_PIPE, F_NEW };
+enum { F_SCHED = 1, F_NAME, F_REPO, F_BRANCH, F_PIPE, F_NEW, F_SET };   /* F_SET + NF_*: a [node] setting */
 typedef struct {
     char text[256];
     int len, caret, max, id, start;  /* start: the first byte shown, so the caret stays in sight */
     const char *hint;
-    int pfile;                       /* the project the field was filled from (Nodes page) */
+    int pfile;                       /* the file, and project, the field was filled from (Nodes page) */
     char pname[72];
 } field;
 #define FIELD_HINT "project  commit main | nightly 03:30 | every 2h"
@@ -811,6 +811,7 @@ static void add_schedule(void) {
 static void field_enter(field *f);
 static void field_commit(field *f);
 static void field_escape(field *f);
+static void field_typed(field *f);
 
 static int on_field(hxu_surface *s, hxu_event *e) {
     field *f = hxu_user(s);
@@ -830,6 +831,7 @@ static int on_field(hxu_surface *s, hxu_event *e) {
         memmove(f->text + f->caret + n, f->text + f->caret, (size_t)(f->len - f->caret));
         memcpy(f->text + f->caret, t, (size_t)n);
         f->len += n; f->caret += n; f->text[f->len] = 0;
+        field_typed(f);
         hxu_invalidate(s);
         return 1;
     }
@@ -851,6 +853,7 @@ static int on_field(hxu_surface *s, hxu_event *e) {
         case HXU_KEY_ENTER: field_enter(f); break;
         case HXU_KEY_ESCAPE: field_escape(f); hxu_focus(NULL); break;
         }
+        field_typed(f);
         hxu_invalidate(s);
         return 1;
     }
@@ -865,7 +868,7 @@ static hxu_surface *field_new(hxu_surface *parent, const char *name, field *f, h
                                                         .flags = HXU_FOCUSABLE });
 }
 
-/* ---- the Nodes page: an hxcc folder's projects ------------------------------ */
+/* ---- the Nodes page: an hxcc folder's settings and projects ---------------- */
 static char nf_why[256];             /* else why not */
 static int cur_file;                  /* the file shown: 0 hxcc.node, then the nodes */
 static int sel_pfile = -1;           /* the selected project: its file and name */
@@ -883,6 +886,24 @@ static field f_pipe = { .max = 256, .id = F_PIPE, .hint = ".hxcc in the reposito
 static field f_new = { .max = 65, .id = F_NEW, .hint = "new project's name" };
 static field *const pfields[4] = { &f_name, &f_repo, &f_branch, &f_pipe };
 static const char *const pfield_labels[4] = { "Name", "Repository", "Branch", "Pipeline" };
+
+/* the [node] settings, in the project's place while their row is selected:
+ * an empty field's hint is what the node gets without it */
+static int sel_set;
+static hxu_surface *setrow, *n_s[NF_NKEYS];
+static field nfields[NF_NKEYS];
+static char nhints[NF_NKEYS][300];
+static int hover_set;
+static const struct { const char *label, *dflt; int row, right; } nset[NF_NKEYS] = {
+    [NF_NAME] = { "Name", "", 0, 0 },
+    [NF_SLOTS] = { "Slots", "1", 0, 1 },
+    [NF_LABELS] = { "Labels", "none", 1, 2 },        /* the whole width */
+    [NF_SHELL] = { "Shell", "sh", 2, 0 },
+    [NF_POLL] = { "Poll every", "60s", 2, 1 },
+    [NF_HXCI] = { "hxci", "hxci on the PATH", 3, 0 },
+    [NF_KEEP] = { "Keep jobs", "200", 3, 1 },
+};
+#define SETSPLIT HXU_Q16(0.6)                /* where the right column starts */
 
 #define FY0   HXU_DP(48)                     /* the Project card's fields: the first one's top */
 #define FSTEP HXU_DP(40)
@@ -926,46 +947,123 @@ static void prows_order(void) {
         }
 }
 
-static void nodeconf_dirty_all(void) {
-    hxu_surface *all[] = { files_s, plist, ftext, hxu_parent(plist), hxu_parent(f_s[0]), hxu_parent(ftext), header,
+/* what a file's [node] key comes to: its own, else the shared file's, else
+ * the default; from: 0 its own, 1 shared, 2 the default */
+static const char *setting(int file, int key, int *from) {
+    const char *v = nf.files[file].node[key];
+    *from = 0;
+    if (v) return v;
+    v = file > 0 ? nf.files[0].node[key] : NULL;
+    *from = v ? 1 : 2;
+    if (v) return v;
+    if (key == NF_NAME) return file > 0 ? nf.files[file].nodename : nf.nfiles > 1 ? "each node's folder name" : "root";
+    return nset[key].dflt;
+}
+
+static void settings_hints(void) {
+    for (int k = 0; k < NF_NKEYS; k++) {
+        int from = 2;
+        const char *v = nf_ok ? setting(cur_file, k, &from) : "";
+        if (!nf_ok) nhints[k][0] = 0;
+        else if (from == 0) snprintf(nhints[k], sizeof nhints[k], "%s", "left empty in this file");
+        else snprintf(nhints[k], sizeof nhints[k], "%.270s (%s)", v, from == 1 ? "shared" : "default");
+        nfields[k].hint = nhints[k];
+    }
+}
+
+static void nodes_redraw(void) {
+    settings_hints();
+    for (int i = 0; i < NF_NKEYS; i++) if (n_s[i]) hxu_invalidate(n_s[i]);
+    hxu_surface *all[] = { files_s, setrow, plist, ftext, hxu_parent(plist), hxu_parent(f_s[0]), hxu_parent(ftext), header,
                            f_s[0], f_s[1], f_s[2], f_s[3] };
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) if (all[i]) hxu_invalidate(all[i]);
 }
 
-static void nodeconf_buttons(void) {
+/* text typed in a field and not in the file yet: Save would take it */
+static int field_pending(void) {
+    hxu_surface *s = hxu_focused(ui);
+    for (int i = 0; s && nf_ok && i < NF_NKEYS; i++)
+        if (s == n_s[i]) {
+            const char *v = nf.files[nfields[i].pfile].node[i];
+            return strcmp(nfields[i].text, v ? v : "") != 0;
+        }
+    for (int i = 0; s && i < 4; i++)
+        if (s == f_s[i]) {
+            const nf_project *p = proj_at(pfields[i]->pfile, pfields[i]->pname);
+            return p && strcmp(pfields[i]->text, proj_value(p, pfields[i]->id)) != 0;
+        }
+    return 0;
+}
+
+static void nodes_buttons(void) {
     const nf_project *p = sel_proj();
-    int dirty = nf_ok && nfedit_dirty(&nf, -1);
+    int dirty = nf_ok && (nfedit_dirty(&nf, -1) || field_pending());
     ((button *)hxu_user(b_premove))->text = sel_inherited() ? "Override here" : "Remove";
     gray(b_premove, !p);
+    hxu_set_flags(b_premove, sel_set ? HXU_HIDDEN : 0, sel_set ? 0 : HXU_HIDDEN);
     gray(b_save, !dirty);
     gray(b_revert, !dirty);
     gray(b_padd, !nf_ok);
     gray(fnew_s, !nf_ok);
-    for (int i = 0; i < 4; i++) gray(f_s[i], !p || sel_inherited());
+    for (int i = 0; i < 4; i++) {
+        gray(f_s[i], !p || sel_inherited());
+        hxu_set_flags(f_s[i], sel_set ? HXU_HIDDEN : 0, sel_set ? 0 : HXU_HIDDEN);
+    }
+    for (int i = 0; i < NF_NKEYS; i++) hxu_set_flags(n_s[i], sel_set ? 0 : HXU_HIDDEN, sel_set ? HXU_HIDDEN : 0);
     hxu_invalidate(b_premove);
 }
 
-/* the fields show the selected project as it is now */
+/* the fields show the selected project, or the file's settings, as they are now */
 static void fields_load(void) {
+    for (int i = 0; i < NF_NKEYS; i++) {
+        field_put(&nfields[i], nf_ok ? nf.files[cur_file].node[i] : "");
+        nfields[i].pfile = cur_file;
+    }
     const nf_project *p = sel_proj();
     for (int i = 0; i < 4; i++) {
         field_put(pfields[i], p ? proj_value(p, pfields[i]->id) : "");
         pfields[i]->pfile = sel_pfile;
         snprintf(pfields[i]->pname, sizeof pfields[i]->pname, "%s", sel_pname);
     }
-    nodeconf_buttons();
-    nodeconf_dirty_all();
+    nodes_buttons();
+    nodes_redraw();
 }
 
 static void select_project(int file, const char *name) {
+    sel_set = 0;
     sel_pfile = name ? file : -1;
     snprintf(sel_pname, sizeof sel_pname, "%s", name ? name : "");
     fields_load();
 }
 
+static void field_typed(field *f) {
+    if (f->id != F_SCHED && f->id != F_NEW) nodes_buttons();
+}
+
+static void select_settings(void) {
+    sel_pfile = -1;
+    sel_pname[0] = 0;
+    sel_set = nf_ok;
+    fields_load();
+}
+
+/* a setting's text into the file it was filled from */
+static void setting_commit(field *f) {
+    int k = f->id - F_SET;
+    if (!nf_ok || f->pfile != cur_file) return;
+    const char *was = nf.files[f->pfile].node[k];
+    if (!strcmp(f->text, was ? was : "")) return;
+    char err[256];
+    if (nfedit_set_node(&nf, f->pfile, k, f->text, err, sizeof err)) { say(1, "%s", err); return; }
+    field_put(f, nf.files[f->pfile].node[k]);        /* as the file holds it: trimmed */
+    nodes_buttons();
+    nodes_redraw();
+}
+
 /* a project field's text into the node files, for the project it was filled from */
 static void field_commit(field *f) {
     if (f->id == F_SCHED || f->id == F_NEW) return;
+    if (f->id >= F_SET) { setting_commit(f); return; }
     const nf_project *p = proj_at(f->pfile, f->pname);
     if (!p || f->pfile != cur_file) return;           /* gone, or a shared one seen from a node */
     if (!strcmp(f->text, proj_value(p, f->id))) return;
@@ -978,14 +1076,15 @@ static void field_commit(field *f) {
     }
     p = proj_at(f->pfile, f->pname);
     if (p) field_put(f, proj_value(p, f->id));       /* as the file holds it: trimmed */
-    nodeconf_buttons();
-    nodeconf_dirty_all();
+    nodes_buttons();
+    nodes_redraw();
 }
 
 /* whatever is being typed in a field goes in before anything else happens */
 static void commit_focused(void) {
     hxu_surface *s = hxu_focused(ui);
     for (int i = 0; i < 4; i++) if (s && s == f_s[i]) field_commit(pfields[i]);
+    for (int i = 0; i < NF_NKEYS; i++) if (s && s == n_s[i]) field_commit(&nfields[i]);
 }
 
 static void add_project(void) {
@@ -1008,6 +1107,7 @@ static void field_enter(field *f) {
 }
 
 static void field_escape(field *f) {
+    if (f->id >= F_SET) { field_put(f, nf_ok ? nf.files[f->pfile].node[f->id - F_SET] : ""); return; }
     const nf_project *p = proj_at(f->pfile, f->pname);
     if (f->id != F_SCHED && f->id != F_NEW) field_put(f, p ? proj_value(p, f->id) : "");
 }
@@ -1048,8 +1148,8 @@ static void save_nodes(void) {
     size_t n = strlen(msg);
     snprintf(msg + n, sizeof msg - n, ": hxcc reads it when it starts");
     say(0, "%s", msg);
-    nodeconf_buttons();
-    nodeconf_dirty_all();
+    nodes_buttons();
+    nodes_redraw();
 }
 
 static void revert_nodes(void) {
@@ -1057,7 +1157,7 @@ static void revert_nodes(void) {
     if (!nf_ok) return;
     if (nfedit_reload(&nf, err, sizeof err)) { say(1, "%s", err); return; }
     if (cur_file >= nf.nfiles) cur_file = 0;
-    if (!sel_proj()) select_project(-1, NULL);
+    if (!sel_set && !sel_proj()) select_project(-1, NULL);
     else fields_load();
     say(0, "%s", "read again from disk");
 }
@@ -1090,9 +1190,35 @@ static int on_files(hxu_surface *s, hxu_event *e) {
             hxu_focus(NULL);
             cur_file = i;
             scroll_proj = scroll_text = 0;
-            select_project(-1, NULL);
+            if (sel_set) select_settings();
+            else select_project(-1, NULL);
         }
     hxu_invalidate(s);
+    return 1;
+}
+
+/* the row above the projects: the file's own [node] settings */
+static void draw_setrow(hxu_surface *s, hxu_canvas *c) {
+    hxu_rect b = hxu_bounds(s);
+    if (!nf_ok) return;
+    draw_row_bg(c, b.w, 0, sel_set, hover_set);
+    hxu_unit x = HXU_DP(14);
+    x += text(c, sans, HXU_DP(13), x, mid(sans, HXU_DP(13), 0, ROW), "Node settings", 0, TEXT) + HXU_DP(10);
+    char sum[200];
+    int from;
+    const char *slots = setting(cur_file, NF_SLOTS, &from);
+    snprintf(sum, sizeof sum, "%.20s slot%s, labels %.150s", slots, strcmp(slots, "1") ? "s" : "",
+             setting(cur_file, NF_LABELS, &from));
+    text(c, sans, HXU_DP(11), x, mid(sans, HXU_DP(11), 0, ROW), sum, b.w - x - HXU_DP(12), DIM);
+}
+
+static int on_setrow(hxu_surface *s, hxu_event *e) {
+    if (e->phase != HXU_PHASE_TARGET) return 0;
+    if (e->type == HXU_EV_ENTER || e->type == HXU_EV_LEAVE) { hover_set = e->type == HXU_EV_ENTER; hxu_invalidate(s); }
+    if (e->type != HXU_EV_POINTER_DOWN) return 0;
+    commit_focused();
+    hxu_focus(NULL);
+    select_settings();
     return 1;
 }
 
@@ -1209,12 +1335,19 @@ static void draw_dcard(hxu_surface *s, hxu_canvas *c) {
     char note[96] = "";
     if (p && sel_inherited()) snprintf(note, sizeof note, "from hxcc.node: shared, read-only here");
     else if (p) snprintf(note, sizeof note, "in %s", nf.files[sel_pfile].label);
-    card(c, s, "Project", p ? note : nf_ok ? "pick one, or add one" : NULL);
-    for (int i = 0; i < 4; i++)
+    if (sel_set) {
+        if (cur_file > 0) snprintf(note, sizeof note, "in %.60s: empty uses the value shown", nf.files[cur_file].label);
+        else snprintf(note, sizeof note, "%s", nf.nfiles > 1 ? "in hxcc.node: for every node without its own" : "in hxcc.node");
+    }
+    card(c, s, sel_set ? "Node settings" : "Project", p || sel_set ? note : nf_ok ? "pick one, or add one" : NULL);
+    for (int i = 0; sel_set && i < NF_NKEYS; i++)
+        text(c, sans, HXU_DP(13), nset[i].right == 1 ? (hxu_unit)((int64_t)b.w * SETSPLIT / 65536) + HXU_DP(16) : HXU_DP(16),
+             mid(sans, HXU_DP(13), FY0 + (hxu_unit)nset[i].row * FSTEP, FH), nset[i].label, 0, DIM);
+    for (int i = 0; !sel_set && i < 4; i++)
         text(c, sans, HXU_DP(13), HXU_DP(16), mid(sans, HXU_DP(13), FY0 + (hxu_unit)i * FSTEP, FH), pfield_labels[i], 0,
              p ? DIM : ALPHA(DIM, 120));
     if (!nf_ok) return;
-    hxu_unit y = FY0 + 4 * FSTEP + HXU_DP(4);         /* the check: as hxcc would read the nodeconf */
+    hxu_unit y = FY0 + 4 * FSTEP + HXU_DP(4);         /* the check: as hxcc would read the files */
     if (nf.check[0]) {
         hxu_fill_ellipse(c, (hxu_rect){ HXU_DP(16), y + HXU_DP(6), HXU_DP(8), HXU_DP(8) }, RED);
         text(c, sans, HXU_DP(12), HXU_DP(32), y + HXU_DP(14), nf.check, b.w - HXU_DP(48), RED);
@@ -1268,8 +1401,8 @@ static int on_root(hxu_surface *s, hxu_event *e) {
             case B_REVERT: revert_nodes(); break;
             case B_SAVE: save_nodes(); break;
             }
-            nodeconf_buttons();
-            nodeconf_dirty_all();
+            nodes_buttons();
+            nodes_redraw();
             return 1;
         }
         if (n) snprintf(name, sizeof name, "%s", n->name);
@@ -1348,7 +1481,10 @@ static void build(void) {
     files_s = hxu_surface_new(pc, &(hxu_surface_desc){ .name = "files", .anchor = HXU_STRETCH_H(0), .l = HXU_DP(4),
                                                        .t = HXU_DP(40), .r = HXU_DP(-4), .b = HXU_DP(70),
                                                        .draw = draw_files, .on = on_files });
-    plist = list_new(pc, "plist", draw_plist, on_plist, HXU_DP(78), HXU_DP(-54));
+    setrow = hxu_surface_new(pc, &(hxu_surface_desc){ .name = "settings", .anchor = HXU_STRETCH_H(0), .l = HXU_DP(4),
+                                                      .t = HXU_DP(78), .r = HXU_DP(-4), .b = HXU_DP(78) + ROW,
+                                                      .draw = draw_setrow, .on = on_setrow });
+    plist = list_new(pc, "plist", draw_plist, on_plist, HXU_DP(78) + ROW + HXU_DP(6), HXU_DP(-54));
     fnew_s = field_new(pc, "fnew", &f_new, (hxu_anchor){ 0, 65536, 65536, 65536 }, HXU_DP(12), HXU_DP(-44), HXU_DP(-100),
                        HXU_DP(-12));
     b_padd = make_button(pc, "padd", "Add", B_PADD, ACCENT, HXU_PIN(1, 1), HXU_DP(-88), HXU_DP(-44), HXU_DP(-12), HXU_DP(-12));
@@ -1358,6 +1494,16 @@ static void build(void) {
     for (int i = 0; i < 4; i++)
         f_s[i] = field_new(dc, fnames[i], pfields[i], HXU_STRETCH_H(0), HXU_DP(120), FY0 + (hxu_unit)i * FSTEP, HXU_DP(-16),
                            FY0 + (hxu_unit)i * FSTEP + FH);
+    static const char *nnames[NF_NKEYS] = { "nname", "slots", "labels", "shell", "poll", "hxci", "keep" };
+    for (int i = 0; i < NF_NKEYS; i++) {             /* two columns, in the project's fields' place */
+        int right = nset[i].right;
+        hxu_unit y = FY0 + (hxu_unit)nset[i].row * FSTEP;
+        nfields[i].id = F_SET + i;
+        nfields[i].max = i == NF_SLOTS || i == NF_POLL || i == NF_KEEP ? 16 : 256;
+        n_s[i] = field_new(dc, nnames[i], &nfields[i],
+                           (hxu_anchor){ right == 1 ? SETSPLIT : 0, 0, right == 0 ? SETSPLIT : 65536, 0 },
+                           right == 1 ? HXU_DP(100) : HXU_DP(120), y, right == 0 ? 0 : HXU_DP(-16), y + FH);
+    }
     b_premove = make_button(dc, "premove", "Remove", B_PREMOVE, RED, HXU_PIN(0, 1), HXU_DP(16), HXU_DP(-44), HXU_DP(146),
                             HXU_DP(-12));
     b_revert = make_button(dc, "revert", "Revert", B_REVERT, YELLOW, HXU_PIN(1, 1), HXU_DP(-232), HXU_DP(-44), HXU_DP(-124),
@@ -1367,7 +1513,7 @@ static void build(void) {
 
     hxu_surface *fc = card_new(pg_nodes, "fcard", draw_fcard, HXU_STRETCH, LEFT + G, G + DH + G, -G, -G);
     ftext = list_new(fc, "ftext", draw_ftext, on_ftext, HXU_DP(40), HXU_DP(-8));
-    select_project(-1, NULL);
+    select_settings();
     refresh_actions();
 }
 
@@ -1378,6 +1524,7 @@ static void build(void) {
  *   /jobscard/jobs#cancel.PROJECT  the Cancel of PROJECT's newest live job (also job.PROJECT)
  *   (those under /root); /header#tab.root and tab.nodes, the pages
  *   /nodes/pcard/plist#project.NAME   a project's row (the file shown)
+ *   (/nodes/pcard/settings is the row above them, for the [node] settings)
  *   /nodes/pcard/files#file.N         the Nth file: 0 hxcc.node, then the nodes */
 static int spot(hxu_surface *s, const char *name, hxu_rect *r, void *ctx) {
     (void)ctx;
@@ -1567,6 +1714,40 @@ static int selftest_nodes(void) {
     int bad = hxu_replay(ui, script);
     for (int i = 0; i < 120 && hxu_replaying(ui); i++) run_frames(1, 100);
     run_frames(10, 100);
+    int missed = hxu_replay_missed(ui);
+
+    /* the node's settings: a bad one keeps Save from writing any of them */
+    char *before = nf.nfiles > 1 ? hx_read_file(nf.files[1].path, NULL) : NULL;
+    snprintf(script, sizeof script, "# hxui 2\n");
+    script_click(script, sizeof script, 2, "/nodes/pcard/settings");
+    script_click(script, sizeof script, 4, "/nodes/dcard/slots");         /* empty here: 2, shared */
+    script_text(script, sizeof script, 6, "4");
+    script_click(script, sizeof script, 8, "/nodes/dcard/labels");
+    script_retype(script, sizeof script, 10, 5, "msvc", 1);               /* msys2 -> msvc */
+    script_click(script, sizeof script, 14, "/nodes/dcard/keep");
+    script_text(script, sizeof script, 16, "lots");
+    script_click(script, sizeof script, 18, "/nodes/dcard/save");
+    int bad2 = hxu_replay(ui, script);
+    for (int i = 0; i < 120 && hxu_replaying(ui); i++) run_frames(1, 100);
+    int missed2 = hxu_replay_missed(ui);
+    char *after = nf.nfiles > 1 ? hx_read_file(nf.files[1].path, NULL) : NULL;
+    int refused = !strcmp(nf.check, "win02-a: [node] keep = lots: 1 to 1000000") && nfedit_dirty(&nf, 1) &&
+                  before && after && !strcmp(before, after);
+    free(before);
+    free(after);
+    snprintf(script, sizeof script, "# hxui 2\n");
+    script_click(script, sizeof script, 2, "/nodes/dcard/keep");          /* cleared: the default again */
+    script_retype(script, sizeof script, 4, 4, "", 1);
+    script_click(script, sizeof script, 8, "/nodes/dcard/save");
+    script_click(script, sizeof script, 10, "/nodes/pcard/files#file.0"); /* the shared file's */
+    script_click(script, sizeof script, 12, "/nodes/dcard/poll");
+    script_text(script, sizeof script, 14, "5m");
+    script_click(script, sizeof script, 16, "/nodes/dcard/save");
+    script_click(script, sizeof script, 18, "/nodes/pcard/files#file.1");
+    bad2 += hxu_replay(ui, script);
+    for (int i = 0; i < 120 && hxu_replaying(ui); i++) run_frames(1, 100);
+    run_frames(10, 100);
+    missed2 += hxu_replay_missed(ui);
 
     char *shared = hx_read_file(nf.files[0].path, NULL), *inst = nf.nfiles > 1 ? hx_read_file(nf.files[1].path, NULL) : NULL;
     nodeconf st;
@@ -1575,7 +1756,7 @@ static int selftest_nodes(void) {
     const nc_project *tools = loads ? nodeconf_project(&st, "tools") : NULL, *hx = loads ? nodeconf_project(&st, "hxci") : NULL;
     struct { const char *what; int ok; } checks[] = {
         { "nodes: script parsed", bad == 0 },
-        { "nodes: every spot found", hxu_replay_missed(ui) == 0 },
+        { "nodes: every spot found", missed == 0 },
         { "nodes: the Nodes page shown", page == 1 },
         { "nodes: saved, nothing left unsaved", !nfedit_dirty(&nf, -1) },
         { "nodes: os renamed kernel, on release, comments kept",
@@ -1585,6 +1766,15 @@ static int selftest_nodes(void) {
         { "nodes: tools added", shared && strstr(shared, "[project tools]\nrepo = git https://example.com/tools.git\n") },
         { "nodes: hxci overridden in win02-a, on dev",
           inst && strstr(inst, "[project hxci]\nrepo = git https://example.com/hxci.git\nbranch = dev\n") },
+        { "settings: scripts parsed, every spot found", bad2 == 0 && missed2 == 0 },
+        { "settings: keep = lots flagged, nothing written", refused },
+        { "settings: slots and labels saved, keep gone",
+          inst && !strncmp(inst, "[node]\nname   = win02-a\nlabels = windows msvc\nslots = 4\n", 55) && !strstr(inst, "keep") },
+        { "settings: poll in the shared file, its slots kept",
+          shared && strstr(shared, "slots = 2\npoll = 5m\n") },
+        { "settings: win02-a gets both", loads && st.slots == 4 && st.poll_s == 300 && st.keep == 200 },
+        { "settings: an empty field shows the shared value", !strcmp(nfields[NF_POLL].hint, "5m (shared)") &&
+                                                             !strcmp(nfields[NF_KEEP].hint, "200 (default)") },
         { "nodes: hxcc reads win02-a", loads && tools && hx && hx->branch && !strcmp(hx->branch, "dev") },
     };
     if (!loads) printf("     %s\n", err);

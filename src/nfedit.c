@@ -1,4 +1,4 @@
-/* nfedit.c - editing the node files' projects; see nfedit.h. */
+/* nfedit.c - editing node files; see nfedit.h. */
 #include "nfedit.h"
 
 #include <stdio.h>
@@ -9,6 +9,21 @@
 #include "plat.h"
 #include "nodeconf.h"
 #include "util.h"
+
+static const char *const nfedit_keys_[NF_NKEYS] = {
+    "name", "slots", "labels", "shell", "poll", "hxci", "keep"
+};
+
+static void nfedit_free_settings_(nf_file *pf)
+{
+    int k;
+
+    for (k = 0; k < NF_NKEYS; k++)
+    {
+        free(pf->node[k]);
+        pf->node[k] = NULL;
+    }
+}
 
 static void nfedit_free_projects_(nfedit *pse)
 {
@@ -37,6 +52,7 @@ static void nfedit_free_files_(nfedit *pse)
         free(pse->files[i].nodename);
         free(pse->files[i].text);
         free(pse->files[i].saved);
+        nfedit_free_settings_(&pse->files[i]);
     }
     free(pse->files);
     pse->files = NULL;
@@ -52,6 +68,7 @@ static void nfedit_add_file_(nfedit *pse, char *path, char *label,
     pse->files = (nf_file *)hx_realloc(
         pse->files, (size_t)(pse->nfiles + 1) * sizeof *pse->files);
     pf = &pse->files[pse->nfiles++];
+    memset(pf, 0, sizeof *pf);
     pf->path = path;
     pf->label = label;
     pf->nodename = nodename;
@@ -72,7 +89,7 @@ static int nfedit_cmp_(const void *pa, const void *pb)
     return strcmp(*(char *const *)pa, *(char *const *)pb);
 }
 
-/* The project list, from each file's text, and the check. */
+/* The settings and projects, from each file's text, and the check. */
 static void nfedit_refresh_(nfedit *pse)
 {
     conf cf;
@@ -88,12 +105,18 @@ static void nfedit_refresh_(nfedit *pse)
     pse->check[0] = '\0';
     for (f = 0; f < pse->nfiles; f++)
     {
+        nfedit_free_settings_(&pse->files[f]);
         if (conf_parse(pse->files[f].text, pse->files[f].label, &cf, err,
                        sizeof err) != 0)
         {
             if (!pse->check[0])
                 snprintf(pse->check, sizeof pse->check, "%s", err);
             continue;
+        }
+        for (i = 0; i < NF_NKEYS; i++)
+        {
+            pv = conf_get(conf_find(&cf, "node", NULL), nfedit_keys_[i]);
+            pse->files[f].node[i] = pv ? hx_strdup(pv) : NULL;
         }
         for (i = 0; i < cf.nsecs; i++)
         {
@@ -126,7 +149,12 @@ static void nfedit_refresh_(nfedit *pse)
                                   : NULL,
                               pse->files[f].text, &st, err, sizeof err) != 0)
         {
-            snprintf(pse->check, sizeof pse->check, "%s", err);
+            /* A setting's message doesn't say whose; a project's does. */
+            if (hx_starts_with(err, "[node]"))
+                snprintf(pse->check, sizeof pse->check, "%.60s: %.180s",
+                         pse->files[f].nodename, err);
+            else
+                snprintf(pse->check, sizeof pse->check, "%s", err);
             return;
         }
         nodeconf_free(&st);
@@ -261,6 +289,40 @@ static void nfedit_replace_text_(nfedit *pse, int file, char *text)
     nfedit_refresh_(pse);
 }
 
+/* key = value in a section, trimmed as the parser reads it. */
+static int nfedit_put_(nfedit *pse, int file, const char *kind,
+                       const char *name, const char *key, const char *value,
+                       char *err, size_t errsize)
+{
+    char *pv;
+    char *ps;
+    size_t n;
+
+    if (strchr(value, '\n') || strchr(value, '\r'))
+    {
+        snprintf(err, errsize, "a value is one line");
+        return -1;
+    }
+    pv = hx_strdup(value);
+    ps = pv;
+    while (*ps == ' ' || *ps == '\t')
+        ps++;
+    n = strlen(ps);
+    while (n && (ps[n - 1] == ' ' || ps[n - 1] == '\t'))
+        ps[--n] = '\0';
+    if (*ps == '#' || strstr(ps, " #") || strstr(ps, "\t#"))
+    {
+        free(pv);
+        snprintf(err, errsize,
+                 "a value can't hold \" #\": it would start a comment");
+        return -1;
+    }
+    nfedit_replace_text_(pse, file, conf_text_set(pse->files[file].text, kind,
+                                                  name, key, ps));
+    free(pv);
+    return 0;
+}
+
 int nfedit_set(nfedit *pse, int file, const char *project, const char *key,
                const char *value, char *err, size_t errsize)
 {
@@ -300,29 +362,27 @@ int nfedit_set(nfedit *pse, int file, const char *project, const char *key,
         snprintf(err, errsize, "a project has no key %s here", key);
         return -1;
     }
-    {
-        /* Trimmed, as the parser reads it; a value can't start a comment. */
-        char *pv = hx_strdup(value);
-        char *ps = pv;
-        size_t n;
+    return nfedit_put_(pse, file, "project", project, key, value, err,
+                       errsize);
+}
 
-        while (*ps == ' ' || *ps == '\t')
-            ps++;
-        n = strlen(ps);
-        while (n && (ps[n - 1] == ' ' || ps[n - 1] == '\t'))
-            ps[--n] = '\0';
-        if (*ps == '#' || strstr(ps, " #") || strstr(ps, "\t#"))
-        {
-            free(pv);
-            snprintf(err, errsize, "a value can't hold \" #\": it would start a comment");
-            return -1;
-        }
-        nfedit_replace_text_(pse, file,
-                             conf_text_set(pse->files[file].text, "project",
-                                           project, key, ps));
-        free(pv);
+const char *nfedit_key(int key)
+{
+    return key >= 0 && key < NF_NKEYS ? nfedit_keys_[key] : "";
+}
+
+int nfedit_set_node(nfedit *pse, int file, int key, const char *value,
+                    char *err, size_t errsize)
+{
+    if (!nfedit_file_ok_(pse, file, err, errsize))
+        return -1;
+    if (key < 0 || key >= NF_NKEYS)
+    {
+        snprintf(err, errsize, "no such setting");
+        return -1;
     }
-    return 0;
+    return nfedit_put_(pse, file, "node", "", nfedit_keys_[key], value, err,
+                       errsize);
 }
 
 int nfedit_add(nfedit *pse, int file, const char *name, const char *repo,

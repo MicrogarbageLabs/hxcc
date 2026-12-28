@@ -590,13 +590,16 @@ for an offline lab) could replace curl later without touching the rest.
   with, for a node, the shared ones it gets as they are; a project's
   name, repository, branch and pipeline are edited in place (a rename
   renames its section), a project is added or removed, and a shared one
-  is copied into a node to override it there. Each change is checked
+  is copied into a node to override it there. The row above the projects
+  is the file's `[node]` settings (name, slots, labels, shell, poll, hxci,
+  keep): an empty field shows what the node gets without it, the shared
+  file's value or the default, and clearing one takes the key out. Each change is checked
   as hxcc reads the node files, the shared file under each node
   (`nodeconf_load_text`), and the panel shows why it wouldn't read. Save
   writes the changed files (a temporary file renamed over each), and
   refuses while the check fails or when a file changed on disk since it
   was read. The node reads its node files when it starts, so a change
-  applies at its next start. Not yet: the `[node]` keys, `people`,
+  applies at its next start. Not yet: `people`,
   the node files of other nodes (through the root, once §9 is built),
   history beyond the jobs held, reports.
 - **CLI** (`hxcc status`, `hxcc run <project>`, `hxcc log <job>`,

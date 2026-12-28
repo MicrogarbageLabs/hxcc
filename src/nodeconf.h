@@ -10,7 +10,7 @@
  *     shell  = sh                    what runs the steps (default sh)
  *     poll   = 60s                   how often repositories are fetched
  *     hxci   = /opt/hxci/hxci        used when a project has no `with = hxci`
- *     keep   = 200                   job folders kept (logs, results)
+ *     keep   = 200                   job folders kept (default 200)
  *
  *     [project hxui]
  *     repo     = git https://github.com/MicrogarbageLabs/hxui.git

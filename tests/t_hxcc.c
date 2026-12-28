@@ -296,6 +296,16 @@ HXTEST(nodeconf_errors)
     HXCHECK(strstr(err, "svn is not supported yet") != NULL);
     test_write_(pdir, "hxcc.node", "[node]\nslots = 0\n");
     HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
+    test_write_(pdir, "hxcc.node", "[node]\nslots = 2x\n");
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
+    test_write_(pdir, "hxcc.node", "[node]\nkeep = lots\n");
+    HXCHECK_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), -1);
+    HXCHECK(strstr(err, "keep = lots") != NULL);
+    test_write_(pdir, "hxcc.node", "[node]\nkeep = 50\nslots = 256\n");
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, NULL, &st, err, sizeof err), 0);
+    HXCHECK_EQ_INT(st.keep, 50);
+    HXCHECK_EQ_INT(st.slots, 256);
+    nodeconf_free(&st);
     free(pdir);
 }
 
@@ -454,6 +464,68 @@ HXTEST(nfedit_projects)
     nfedit_close(&se);
 
     HXCHECK_EQ_INT(nfedit_open(&se, "/no/such/folder", err, sizeof err), -1);
+    free(pdir);
+}
+
+HXTEST(nfedit_settings)
+{
+    char *pdir = test_path_(NULL);
+    char err[512];
+    char *text;
+    nfedit se;
+    nodeconf st;
+
+    test_write_(pdir, "hxcc.node",
+                "[node]\nslots  = 2   # cores / 4\npoll = 2m\n\n"
+                "[project a]\nrepo = git x\n");
+    test_write_(pdir, "nodes/win02-a/hxcc.node",
+                "[node]\nname = win02-a\nlabels =\n");
+    test_write_(pdir, "nodes/win02-b/hxcc.node", "# nothing of its own\n");
+    HXREQUIRE_EQ_INT(nfedit_open(&se, pdir, err, sizeof err), 0);
+    HXREQUIRE_EQ_INT(se.nfiles, 3);
+    HXCHECK_EQ_STR(nfedit_key(NF_KEEP), "keep");
+    HXCHECK_EQ_STR(se.files[0].node[NF_SLOTS], "2");
+    HXCHECK(se.files[0].node[NF_KEEP] == NULL);
+    HXCHECK(se.files[1].node[NF_SLOTS] == NULL);
+    HXCHECK_EQ_STR(se.files[1].node[NF_LABELS], "");   /* there, but empty */
+    HXCHECK(se.files[2].node[NF_NAME] == NULL);
+
+    /* A value in place, a new key, a key in a file without [node]. */
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 0, NF_SLOTS, " 4 ", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.files[0].node[NF_SLOTS], "4");
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 1, NF_LABELS, "windows msvc", err, sizeof err), 0);
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 2, NF_SLOTS, "8", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.check, "");
+    /* Taken out again: the default. */
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 0, NF_POLL, "", err, sizeof err), 0);
+    HXCHECK(se.files[0].node[NF_POLL] == NULL);
+
+    /* What hxcc wouldn't read: the check says whose, and Save refuses. */
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 2, NF_KEEP, "lots", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.check, "win02-b: [node] keep = lots: 1 to 1000000");
+    HXCHECK_EQ_INT(nfedit_save(&se, err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 2, NF_KEEP, "", err, sizeof err), 0);
+    HXCHECK_EQ_STR(se.check, "");
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 0, NF_SHELL, "sh # x", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 0, NF_NKEYS, "x", err, sizeof err), -1);
+    HXCHECK_EQ_INT(nfedit_set_node(&se, 9, NF_SLOTS, "1", err, sizeof err), -1);
+
+    HXREQUIRE_EQ_INT(nfedit_save(&se, err, sizeof err), 0);
+    text = hx_read_file(se.files[0].path, NULL);
+    HXREQUIRE(text != NULL);
+    HXCHECK_EQ_STR(text, "[node]\nslots  = 4   # cores / 4\n\n"
+                         "[project a]\nrepo = git x\n");
+    free(text);
+    nfedit_close(&se);
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, "win02-a", &st, err, sizeof err), 0);
+    HXCHECK_EQ_INT(st.slots, 4);         /* the shared one */
+    HXCHECK_EQ_INT(st.labels.count, 2);
+    HXCHECK_EQ_INT(st.poll_s, 60);
+    nodeconf_free(&st);
+    HXREQUIRE_EQ_INT(nodeconf_load(pdir, "win02-b", &st, err, sizeof err), 0);
+    HXCHECK_EQ_STR(st.name, "win02-b");  /* the folder's */
+    HXCHECK_EQ_INT(st.slots, 8);
+    nodeconf_free(&st);
     free(pdir);
 }
 

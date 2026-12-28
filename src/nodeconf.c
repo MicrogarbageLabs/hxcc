@@ -32,6 +32,25 @@ int conf_duration(const char *text)
 
 /* -- node files -------------------------------------------------------- */
 
+/* A whole number from 1 to max, or -1: "2x" and "abc" are not numbers. */
+static int nodeconf_count_(const char *text, long max)
+{
+    long value = 0;
+    const char *p = text;
+
+    if (!*p)
+        return -1;
+    for (; *p; p++)
+    {
+        if (*p < '0' || *p > '9')
+            return -1;
+        value = value * 10 + (*p - '0');
+        if (value > max)
+            return -1;
+    }
+    return value < 1 ? -1 : (int)value;
+}
+
 /* The node's value if it has one, else the shared file's. */
 static const char *nodeconf_key_(const conf *pinst, const conf *pshared,
                                 const char *key)
@@ -235,8 +254,8 @@ int nodeconf_load_text(const char *dir, const char *nodename,
     pst->name = hx_strdup(pvalue ? pvalue : nodename ? nodename : "root");
     pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "slots");
-    pst->slots = pvalue ? atoi(pvalue) : 1;
-    if (pst->slots < 1 || pst->slots > 256)
+    pst->slots = pvalue ? nodeconf_count_(pvalue, 256) : 1;
+    if (pst->slots < 1)
     {
         snprintf(err, errsize, "[node] slots = %s: 1 to 256", pvalue);
         goto done;
@@ -261,9 +280,13 @@ int nodeconf_load_text(const char *dir, const char *nodename,
     }
     pvalue = nodeconf_key_(have_inst ? &inst : NULL,
                           have_shared ? &shared : NULL, "keep");
-    pst->keep = pvalue ? atoi(pvalue) : 200;
+    /* A typo must not read as a small number: job folders beyond it go. */
+    pst->keep = pvalue ? nodeconf_count_(pvalue, 1000000) : 200;
     if (pst->keep < 1)
-        pst->keep = 1;
+    {
+        snprintf(err, errsize, "[node] keep = %s: 1 to 1000000", pvalue);
+        goto done;
+    }
 
     if (have_shared &&
         nodeconf_projects_(pst, &shared, dir, sub, sizeof sub) != 0)
